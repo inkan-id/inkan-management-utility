@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Locked down: no network egress of any kind is permitted by the browser.
+     'connect-src none' blocks fetch / XHR / WebSocket / sendBeacon; default-src
+     'none' blocks every other remote load. Nothing is loaded from a URL — all
+     code is inline below, so the page is self-contained and offline. -->
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none';">
+<title>Inkan UR Reader</title>
+<style>
+  :root { color-scheme: dark; }
+  body { background:#111; color:#eee; font:15px/1.5 system-ui,sans-serif; margin:0; padding:24px; }
+  main { max-width:640px; margin:0 auto; }
+  h1 { font-size:18px; font-weight:600; margin:0 0 4px; }
+  .muted { color:#999; font-size:13px; }
+  button { font:inherit; background:#1c1c20; color:#eee; border:1px solid #555; padding:8px 16px; border-radius:4px; cursor:pointer; }
+  button:hover { background:#26262c; }
+  button.primary { border-color:#888; }
+  #video { width:100%; max-width:480px; border:1px solid #333; border-radius:6px; margin-top:12px; background:#000; }
+  #status { margin:12px 0; }
+  #progress { font-variant-numeric:tabular-nums; color:#bbb; }
+  #result { display:none; margin-top:16px; border-top:1px solid #333; padding-top:16px; }
+  code, #sha, input { font-family:ui-monospace,Menlo,monospace; font-size:13px; }
+  #sha { word-break:break-all; color:#cfe; }
+  input { background:#1c1c20; color:#eee; border:1px solid #555; padding:6px 8px; border-radius:4px; }
+  .row { margin:8px 0; }
+  label { color:#999; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Inkan UR Reader</h1>
+  <div class="muted">Reads an animated BC-UR QR code into a local file.</div>
+
+  <div id="status"></div>
+  <div class="row">
+    <button id="start" class="primary">Start camera</button>
+    <button id="stop" style="display:none">Stop camera</button>
+  </div>
+  <div id="progress"></div>
+  <video id="video" playsinline muted style="display:none"></video>
+
+  <div id="encrypted" style="display:none">
+    <div class="row">This QR is <strong>password-encrypted</strong> for transit.</div>
+    <div class="row muted">Enter the transit password (the one-off one set during transfer). After you've decrypted the file, throw the password away and don't re-use it.</div>
+    <div class="row">
+      <input id="encpw" type="password" placeholder="transit password" size="28" autocomplete="off">
+      <button id="decrypt" class="primary">Decrypt &amp; save</button>
+      <button id="saveenc">Save encrypted file</button>
+    </div>
+    <div id="encstatus" class="muted"></div>
+  </div>
+
+  <div id="result">
+    <div class="row">Decoded <strong id="size"></strong> bytes.</div>
+    <div class="row">SHA-256: <span id="sha"></span></div>
+    <div class="row">
+      <label>Save as </label>
+      <input id="name" value="received.bin" size="28">
+      <button id="save" class="primary">Save</button>
+      <button id="again">Scan another</button>
+    </div>
+  </div>
+
+  <details id="filedecrypt-wrap" style="margin-top:28px;border-top:1px solid #333;padding-top:12px">
+    <summary style="cursor:pointer;color:#bbb">Decrypt a saved encrypted file</summary>
+    <div class="row muted">For a file you saved earlier as “encrypted”.</div>
+    <div class="row"><input type="file" id="encfile"></div>
+    <div class="row">
+      <input id="filepw" type="password" placeholder="transit password" size="28" autocomplete="off">
+      <button id="filedecrypt" class="primary">Decrypt &amp; save</button>
+    </div>
+    <div id="filestatus" class="muted"></div>
+  </details>
+</main>
+
+<!--SCRIPTS-->
+</body>
+</html>

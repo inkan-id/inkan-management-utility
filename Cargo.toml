@@ -1,0 +1,107 @@
+[package]
+name = "inkan-management-utility-gui"
+version = "0.1.4"
+edition = "2021"
+description = "Inkan Management Utility — offline desktop quick flows (Quick Identity / Quick Key Pair Replacement)"
+
+# Single binary.
+[[bin]]
+name = "inkan-management-utility"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# `parity-tests` enables environment-variable overrides on the
+# sponsored-bundle network/contract/delegate/nonce values. The
+# parity test suite (`tests/sponsor_bundle_json_parity.rs`) needs
+# these to pin a known set of values so its golden-vector diff
+# is deterministic. Production builds MUST NOT enable this feature;
+# the release Makefile / scripts/release.sh do not. Setting these
+# env vars on a release build does nothing.
+parity-tests = []
+
+[dependencies]
+# General
+anyhow = "1"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+uuid = { version = "1", features = ["v4"] }
+
+# GUI: egui (immediate-mode) via eframe. No persistence (default-features = false).
+eframe = { version = "0.29", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+egui = "0.29"
+
+# Ethereum / signing — offline parts only. ethers-providers is FORBIDDEN.
+ethers-core = "2"
+ethers-signers = "2"
+k256 = { version = "0.13", features = ["ecdsa"] }
+
+# Async runtime — required transitively by ethers-signers's async sign API.
+# We do NOT use tokio::net or any networking; only the runtime + macros.
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# Sync-bridge for blocking on async sign calls inside the egui main loop.
+pollster = "0.3"
+
+# Nostr bech32 ids (npub/nsec)
+bech32 = "0.9"
+
+# Randomness
+rand = "0.8"
+rand_chacha = "0.3"
+rand_core = "0.6"
+
+# Crypto for modern format
+argon2 = "0.5"
+password-hash = "0.5"
+chacha20poly1305 = "0.10"
+# AES-256-GCM + PBKDF2 for the opt-in Transfer-by-QR transit password.
+# Web-Crypto-native primitives (AES-GCM + PBKDF2-HMAC-SHA256) so the
+# standalone HTML reader decrypts with no extra JS deps. Pure RustCrypto,
+# no networking.
+aes-gcm = "0.10"
+pbkdf2 = "0.12"
+secp256k1 = { version = "0.28", features = ["rand"] }
+zeroize = { version = "1", features = ["zeroize_derive"] }
+sha2 = "0.10"
+tiny-keccak = "2"
+
+# Time
+time = { version = "0.3", features = ["formatting"] }
+chrono = { version = "0.4", features = ["clock"] }
+
+# Filesystem
+tempfile = "3"
+# Encrypted-key bundling (zip with deflate; no networking)
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# gzip for the Transfer-by-QR payload (shrinks QR frame count; reader gunzips).
+# Already in the tree via `zip`; no networking.
+flate2 = "1"
+
+# PNG decoder for the embedded Inkan logo. PNG-only — no JPEG, GIF, etc.
+# pure-Rust, single small crate.
+png = "0.17"
+
+# Unix process hardening
+libc = "0.2"
+qrcode = { version = "0.14", default-features = false }
+ur = "0.4"
+
+[profile.release]
+# Reproducibility-friendly release profile.
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+# `panic = "unwind"` (default) so `Drop` runs on panic — required for
+# `ZeroizeOnDrop` to actually wipe live secrets when something goes wrong
+# inside a flow. Switching to "abort" would skip stack unwinding and
+# leave private keys / passwords plaintext on the heap until the kernel
+# reclaims pages.

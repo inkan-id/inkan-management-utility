@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Inkan Management Utility
+Exec=inkan-management-utility
+Icon=inkan-management-utility
+Categories=Utility;Security;
+Terminal=false

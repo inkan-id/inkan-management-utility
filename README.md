@@ -1,0 +1,50 @@
+# Inkan Management Utility
+
+Version: v0.1.4
+
+Offline desktop utility for creating, modifying, and managing Inkan
+identities.
+
+## Build
+
+Inside the repository root:
+
+```bash
+make release-docker
+```
+
+This produces:
+
+```
+dist/inkan-management-utility-x86_64.AppImage
+dist/inkan-ur-reader.html
+dist/SHA256SUMS
+```
+
+Requirements: Docker, GNU Make.
+
+## Run
+
+```bash
+chmod +x inkan-management-utility-x86_64.AppImage
+./inkan-management-utility-x86_64.AppImage
+```
+
+## UR reader (inkan-ur-reader.html)
+
+A standalone, offline companion to the utility's Transfer-by-QR feature. It
+reads an animated BC-UR QR code shown by the utility back into a local file,
+entirely on your own device — no network, no install. It is one self-contained
+HTML file; its hash is listed in `SHA256SUMS`.
+
+The camera needs a secure context, so serve the verified file locally and open
+it over `http://localhost`:
+
+```bash
+python3 -m http.server 8000     # in the folder containing the file
+# open http://localhost:8000/inkan-ur-reader.html
+```
+
+## License
+
+Unlicensed. All rights reserved.

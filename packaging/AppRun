@@ -1,0 +1,4 @@
+#!/bin/sh
+# AppImage entrypoint. The ELF binary is at usr/bin/inkan-management-utility.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "${HERE}/usr/bin/inkan-management-utility" "$@"
