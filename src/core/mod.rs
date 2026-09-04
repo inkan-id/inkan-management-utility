@@ -19,6 +19,7 @@ pub mod key;
 pub mod key_save;
 pub mod key_utils;
 pub mod keygen;
+pub mod nip49;
 pub mod process;
 pub mod read_key_file;
 pub mod secure_write;

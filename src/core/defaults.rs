@@ -68,6 +68,11 @@ impl Defaults {
     // identity-name-prefix forms; the constants had no remaining
     // callers.
     /// Internal debug toggle. Keep false for normal operator UX.
+    ///
+    /// SECURITY: when true, identity creation writes
+    /// `sponsor_bundle_inputs/*.json` containing PLAINTEXT PRIVATE
+    /// KEYS into the same output tree as the file the README tells the
+    /// user to send to a sponsor. Never ship a build with this on.
     pub const SPONSOR_EMIT_INPUT_FILES: bool = false;
     /// Internal debug toggle. Keep false for normal operator UX.
     pub const SPONSOR_EMIT_PER_LEG_FILES: bool = false;

@@ -4,18 +4,22 @@
 
 set -eu
 
+RUN1=$(mktemp)
+RUN2=$(mktemp)
+trap 'rm -f "$RUN1" "$RUN2"' EXIT
+
 echo "==> Run 1"
 make clean >/dev/null
 ./scripts/release.sh
-cp dist/SHA256SUMS /tmp/inkan-determinism-run1.txt
+cp dist/SHA256SUMS "$RUN1"
 
 echo "==> Run 2"
 make clean >/dev/null
 ./scripts/release.sh
-cp dist/SHA256SUMS /tmp/inkan-determinism-run2.txt
+cp dist/SHA256SUMS "$RUN2"
 
 echo "==> Compare"
-if diff /tmp/inkan-determinism-run1.txt /tmp/inkan-determinism-run2.txt; then
+if diff "$RUN1" "$RUN2"; then
     echo "DETERMINISM OK: two clean builds produced identical hashes."
     exit 0
 else

@@ -34,8 +34,9 @@ pub enum KeyKind {
 pub struct KeyFromFile {
     /// The key value in canonical form. For `Private`: 0x-prefixed lowercase
     /// hex of the 32-byte secret. For `Public`: 0x04-prefixed uncompressed
-    /// 65-byte hex.
-    pub value: String,
+    /// 65-byte hex. `Zeroizing` so the (possibly secret) value is wiped
+    /// wherever it ends up being dropped — UI state included.
+    pub value: Zeroizing<String>,
     /// File name (no path) of the source file, for display.
     pub source_filename: String,
     /// Whether the file required a password to open. Useful for the caller
@@ -48,8 +49,8 @@ pub struct KeyFromFile {
 /// require pubkey, treat privkey as optional).
 pub struct KeyPairFromFile {
     /// 0x-prefixed lowercase hex of the 32-byte secret, when the file
-    /// contained `private_key_hex`.
-    pub privkey: Option<String>,
+    /// contained `private_key_hex`. `Zeroizing` — see `KeyFromFile::value`.
+    pub privkey: Option<Zeroizing<String>>,
     /// 0x04-prefixed uncompressed 65-byte hex, when the file contained
     /// `public_key_hex_uncompressed`.
     pub pubkey: Option<String>,
@@ -168,25 +169,46 @@ fn try_parse_plaintext_payload(bytes: &[u8]) -> Option<KeyPayload> {
     parse_key_payload_from_str(&s[start..])
 }
 
-fn extract_value(payload: &KeyPayload, kind: KeyKind) -> Result<String> {
+fn extract_value(payload: &KeyPayload, kind: KeyKind) -> Result<Zeroizing<String>> {
     match kind {
         KeyKind::Private => {
             let hex = payload
                 .private_key_hex
                 .as_ref()
-                .ok_or_else(|| anyhow!("file does not contain a private key"))?
-                .trim()
-                .to_string();
+                .ok_or_else(|| anyhow!("file does not contain a private key"))?;
+            let mut trimmed = Zeroizing::new(hex.trim().to_string());
             // Normalize to 0x-prefixed lowercase, like the manual-paste path.
-            Ok(format!("0x{}", hex.trim_start_matches("0x").to_ascii_lowercase()))
+            let out = Zeroizing::new(format!(
+                "0x{}",
+                trimmed.trim_start_matches("0x").to_ascii_lowercase()
+            ));
+            trimmed.zeroize();
+            Ok(out)
         }
-        KeyKind::Public => Ok(payload
-            .public_key_hex_uncompressed
-            .as_ref()
-            .ok_or_else(|| anyhow!("file does not contain a public key"))?
-            .trim()
-            .to_string()),
+        KeyKind::Public => Ok(Zeroizing::new(
+            payload
+                .public_key_hex_uncompressed
+                .as_ref()
+                .ok_or_else(|| anyhow!("file does not contain a public key"))?
+                .trim()
+                .to_string(),
+        )),
     }
+}
+
+/// Extract the raw 32-byte private key from the BYTES of a plaintext
+/// hot-signer file (header lines + JSON). Used by the key-QR flow,
+/// which has already read the file into a `Zeroizing` buffer. Fails
+/// closed on anything that is not a parseable plaintext key file.
+pub fn privkey32_from_hot_signer_bytes(bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    let payload = try_parse_plaintext_payload(bytes)
+        .ok_or_else(|| anyhow!("not a plaintext Inkan key file"))?;
+    let hex_z = payload
+        .private_key_hex
+        .ok_or_else(|| anyhow!("key file does not contain a private key"))?;
+    Ok(Zeroizing::new(crate::core::key_utils::privkey_bytes_from_input(
+        &hex_z,
+    )?))
 }
 
 /// Compiler-resistant zeroization of a `Vec<u8>` followed by `clear()`.
@@ -248,12 +270,15 @@ pub fn read_key_pair_from_file(path: &Path, password: &str) -> Result<KeyPairFro
     ))
 }
 
-fn normalize_priv(p: Option<&str>) -> Option<String> {
+fn normalize_priv(p: Option<&str>) -> Option<Zeroizing<String>> {
     let s = p?.trim();
     if s.is_empty() {
         return None;
     }
-    Some(format!("0x{}", s.trim_start_matches("0x").to_ascii_lowercase()))
+    Some(Zeroizing::new(format!(
+        "0x{}",
+        s.trim_start_matches("0x").to_ascii_lowercase()
+    )))
 }
 
 fn normalize_pub(p: Option<&str>) -> Option<String> {
@@ -262,4 +287,42 @@ fn normalize_pub(p: Option<&str>) -> Option<String> {
         return None;
     }
     Some(s.to_string())
+}
+
+#[cfg(test)]
+mod hot_signer_extract_tests {
+    use super::*;
+
+    fn hot_file_bytes(priv_hex: &str) -> Vec<u8> {
+        format!(
+            "UNENCRYPTED HOT SIGNER KEY FILE\n\
+             Keep this file protected. Do not share.\n\n\
+             {{\n  \"key_pair_nickname\": \"t\",\n  \"private_key_hex\": \"{priv_hex}\"\n}}\n"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn extracts_key_from_hot_signer_bytes() {
+        let bytes = hot_file_bytes(
+            "0x3501454135014541350145413501453fefb02227e449e57cf4d3a3ce05378683",
+        );
+        let k = privkey32_from_hot_signer_bytes(&bytes).expect("parse");
+        assert_eq!(
+            hex::encode(&k[..]),
+            "3501454135014541350145413501453fefb02227e449e57cf4d3a3ce05378683"
+        );
+    }
+
+    #[test]
+    fn rejects_non_key_bytes() {
+        assert!(privkey32_from_hot_signer_bytes(b"not a key file").is_err());
+        assert!(privkey32_from_hot_signer_bytes(&[0u8, 159, 146]).is_err()); // non-UTF8
+        // JSON without a private key must fail, not return garbage.
+        assert!(privkey32_from_hot_signer_bytes(b"{\"public_key_hex_uncompressed\": \"0x04\"}")
+            .is_err());
+        // Wrong-length key rejected.
+        let bytes = hot_file_bytes("0xdeadbeef");
+        assert!(privkey32_from_hot_signer_bytes(&bytes).is_err());
+    }
 }

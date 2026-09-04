@@ -9,8 +9,8 @@ is a single self-contained HTML file that runs locally.
 
 ## What it is
 
-`build.sh` inlines three things into `template.html` and emits one file,
-`inkan-ur-reader.html`:
+`build.sh` inlines the scripts below into `template.html` and emits one
+file, `inkan-ur-reader.html`:
 
 - `vendor/jsQR.js` — the only third-party code: turns a camera image into a QR
   string. Pure JavaScript, no network.
@@ -23,6 +23,16 @@ is a single self-contained HTML file that runs locally.
   with **Web Crypto only** — no extra dependency, no network. Web-Crypto-native
   primitives are why the format is AES-GCM + PBKDF2 rather than the utility's
   at-rest XChaCha/Argon2.
+- `src/nip49.js` + `src/keyfile.js` — the **encrypted signing-key** path.
+  The management utility shows a signing key as a single static QR whose
+  text is a NIP-49 `ncryptsec1…` string (the same code Amber scans
+  directly). Web Crypto has no scrypt / XChaCha20-Poly1305 / secp256k1 /
+  keccak-256, so these two files implement them dependency-free, pinned
+  by the NIP-49 spec test vector, the RFC 7914 scrypt vector, and
+  Rust-generated interop vectors (`test/nip49.test.mjs`). After
+  decrypting, the reader regenerates the full plaintext hot-signer key
+  file — every field derives from the 32-byte key except the nickname,
+  which the user re-enters.
 - `src/app.js` — camera start/stop, the scan loop, transparent gunzip (the
   utility gzips the payload; the reader decompresses it back, falling back to
   raw if it isn't gzip), SHA-256 of the result, and a local file download. If a

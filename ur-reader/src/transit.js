@@ -11,6 +11,16 @@
 // The plaintext is gzip(file), so callers decrypt then gunzip.
 
 export const TRANSIT_MAGIC = new Uint8Array([0x49, 0x4e, 0x4b, 0x51, 0x52, 0x31]); // "INKQR1"
+// Ceiling on the container's PBKDF2 iteration count. The encoder
+// writes 600 000 (qr.rs PBKDF2_ITERATIONS); the field is parsed
+// BEFORE anything is authenticated (the AAD covers only the magic),
+// so an unclamped value in a tampered container could burn minutes of
+// CPU in deriveKey before the GCM tag check ever runs. Kept well
+// above the encoder's figure so a future work-factor bump does not
+// strand old copies of this reader; if the encoder ever exceeds this,
+// raise both together. Mirrors the Rust-side Argon2 clamps in
+// decrypt_modern.rs.
+const MAX_PBKDF2_ITERATIONS = 10000000;
 const SALT_LEN = 16;
 const NONCE_LEN = 12;
 const HEADER_LEN = 6 + SALT_LEN + 4 + NONCE_LEN; // 38
@@ -39,6 +49,9 @@ export async function decryptTransit(subtle, container, password) {
     (container[23] << 16) +
     (container[24] << 8) +
     container[25];
+  if (iterations === 0 || iterations > MAX_PBKDF2_ITERATIONS) {
+    throw new Error("unsupported transit container (bad iteration count)");
+  }
   const iv = container.slice(26, 26 + NONCE_LEN);
   const data = container.slice(HEADER_LEN);
   const aad = container.slice(0, 6);

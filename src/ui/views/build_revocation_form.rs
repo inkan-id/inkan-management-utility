@@ -59,14 +59,14 @@ pub struct State {
 #[derive(Clone)]
 pub struct RevokerLoaded {
     pub source_filename: String,
-    pub privkey_hex: String,
+    pub privkey_hex: zeroize::Zeroizing<String>,
     pub address: String,
 }
 
 #[derive(Clone)]
 pub struct RevokeeLoaded {
     pub source_filename: String,
-    pub privkey_hex: Option<String>,
+    pub privkey_hex: Option<zeroize::Zeroizing<String>>,
     pub pubkey_uncompressed: String,
     pub address: Option<String>,
 }

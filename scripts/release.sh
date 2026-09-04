@@ -75,8 +75,23 @@ find "$APPDIR" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 APPIMAGE="$DIST/inkan-management-utility-x86_64.AppImage"
 rm -f "$APPIMAGE"
 APPIMAGE_RUNTIME="packaging/appimage-runtime-x86_64"
+# Pinned hash of the vendored runtime. This blob is a prepended ELF
+# that executes FIRST when any user double-clicks the published
+# AppImage, so it must not be silently swappable: reproducible-build
+# checks alone would happily reproduce a tampered runtime. See
+# packaging/PROVENANCE.md. Update the hash only together with a
+# deliberate, documented runtime upgrade.
+APPIMAGE_RUNTIME_SHA256="ab494aae66d8004ae119f7d9d8918fdf707861b0193338c2f48b459636bd0a88"
 if [ ! -f "$APPIMAGE_RUNTIME" ]; then
     echo "missing pinned AppImage runtime: $APPIMAGE_RUNTIME" >&2
+    exit 1
+fi
+ACTUAL_RUNTIME_SHA256=$(sha256sum "$APPIMAGE_RUNTIME" | cut -d' ' -f1)
+if [ "$ACTUAL_RUNTIME_SHA256" != "$APPIMAGE_RUNTIME_SHA256" ]; then
+    echo "AppImage runtime hash mismatch:" >&2
+    echo "  expected $APPIMAGE_RUNTIME_SHA256" >&2
+    echo "  actual   $ACTUAL_RUNTIME_SHA256" >&2
+    echo "Refusing to build — see packaging/PROVENANCE.md." >&2
     exit 1
 fi
 # appimagetool 1.9.0 sets mksquashfs's `-mkfs-time` itself for

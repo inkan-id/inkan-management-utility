@@ -1,7 +1,7 @@
 use serde::Serialize;
 use secp256k1::{PublicKey, SecretKey};
 use tiny_keccak::{Hasher, Keccak};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 use crate::core::crypto::nostr_utils::{npub_from_xonly32, nsec_from_sk32};
 
 /// JSON payload with **exact field order**, all hex values 0x-prefixed,
@@ -51,7 +51,7 @@ pub fn build_payload_pretty_from_sk<'a>(
     let eth_address = format!("0x{}", hex::encode(address_bytes));
 
     // Build payload with consistent 0x-prefixes
-    let payload = OrderedPayload {
+    let mut payload = OrderedPayload {
         key_pair_nickname,
         public_key_npub: npub_from_xonly32(&x_only),
         public_key_hex_compressed: format!("0x{}", hex::encode(compressed33)),
@@ -62,5 +62,10 @@ pub fn build_payload_pretty_from_sk<'a>(
     };
 
     let s = serde_json::to_string_pretty(&payload)?;
+    // The struct's own `String` fields carried the private key (hex and
+    // nsec forms); wipe them before drop so the freed heap allocations
+    // don't retain plaintext key material.
+    payload.private_key_hex.zeroize();
+    payload.private_key_nsec.zeroize();
     Ok(Zeroizing::new(s))
 }

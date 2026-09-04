@@ -74,9 +74,6 @@ pub struct FinalIdentitySummaryData {
     pub signer_nostr_hex_0x: String,
     pub signer_npub: String,
 
-    pub signer_priv_hex_0x: String,
-    pub signer_nsec: String,
-
     pub all_uncompressed: Vec<String>,
     pub all_eth_addresses: Vec<String>,
 
@@ -481,9 +478,6 @@ pub async fn write_all_identity_files_with_passwords(
         signer_uncompressed: signer.publicKeyUncompressed0x04.clone(),
         signer_nostr_hex_0x: format!("0x{}", signer.publicKeyHexNostrFormat),
         signer_npub: signer.npub.clone(),
-
-        signer_priv_hex_0x: signer.privateKeyHex.clone(),
-        signer_nsec: signer.nsec.clone(),
 
         all_uncompressed,
         all_eth_addresses,

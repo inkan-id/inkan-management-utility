@@ -12,10 +12,12 @@ use crate::core::sponsored_identity_bundle::build_key_pair_replacement_instructi
 
 /// User-supplied inputs for the Quick KPR flow. `revokee_priv` is
 /// optional — the file the user loads might contain only the pubkey.
+/// The private-key fields are `Zeroizing` so every clone of this
+/// struct held across the view stack wipes its key material on drop.
 #[derive(Clone, Default)]
 pub struct QuickKprInputs {
-    pub revoker_priv: String,
-    pub revokee_priv: String,
+    pub revoker_priv: zeroize::Zeroizing<String>,
+    pub revokee_priv: zeroize::Zeroizing<String>,
     pub revokee_pub: String,
     pub pending_account_nonce: u64,
     pub delegate_intent_nonce: u64,
@@ -155,13 +157,19 @@ fn x_only_hex_from_uncompressed_0x04(uncompressed: &str) -> Result<String> {
             raw.len()
         ));
     }
+    // Validate before byte-slicing: a 130-byte string containing
+    // multi-byte characters would otherwise panic on the slice below.
+    if !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(anyhow!("uncompressed pubkey contains non-hex characters"));
+    }
     Ok(raw[2..2 + 64].to_ascii_lowercase())
 }
 
 const PUBKEY_PREFIX_LEN: usize = 8;
 
 fn pubkey_prefix(hex: &str) -> &str {
-    &hex[..PUBKEY_PREFIX_LEN.min(hex.len())]
+    // See `identity_artifacts::pubkey_prefix` — boundary-safe slicing.
+    hex.get(..PUBKEY_PREFIX_LEN.min(hex.len())).unwrap_or("")
 }
 
 fn replacement_filename_base(new_x_only_hex: &str, revoker_x_only_hex: &str) -> String {
@@ -265,7 +273,7 @@ mod tests {
         // Provide a valid revoker priv (any 32-byte hex), leave revokee
         // empty.
         let dummy = dummy_key();
-        inputs.revoker_priv = dummy.privateKeyHex.clone();
+        inputs.revoker_priv = dummy.privateKeyHex.clone().into();
         let r = block_on(run_quick_key_pair_replacement(
             &inputs,
             &dummy_key(),
@@ -281,7 +289,7 @@ mod tests {
         let mut inputs = dummy_inputs();
         let revoker = dummy_key();
         let revokee = dummy_key();
-        inputs.revoker_priv = revoker.privateKeyHex.clone();
+        inputs.revoker_priv = revoker.privateKeyHex.clone().into();
         inputs.revokee_pub = revokee.publicKeyUncompressed0x04.clone();
         let r = block_on(run_quick_key_pair_replacement(
             &inputs,
@@ -300,8 +308,8 @@ mod tests {
         let revoker = dummy_key();
         let revokee_a = dummy_key();
         let revokee_b = dummy_key();
-        inputs.revoker_priv = revoker.privateKeyHex.clone();
-        inputs.revokee_priv = revokee_a.privateKeyHex.clone();
+        inputs.revoker_priv = revoker.privateKeyHex.clone().into();
+        inputs.revokee_priv = revokee_a.privateKeyHex.clone().into();
         inputs.revokee_pub = revokee_b.publicKeyUncompressed0x04.clone();
         let r = block_on(run_quick_key_pair_replacement(
             &inputs,

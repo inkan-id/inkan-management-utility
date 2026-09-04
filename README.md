@@ -1,6 +1,6 @@
 # Inkan Management Utility
 
-Version: v0.1.4
+Version: v0.1.5
 
 Offline desktop utility for creating, modifying, and managing Inkan
 identities.
@@ -32,10 +32,12 @@ chmod +x inkan-management-utility-x86_64.AppImage
 
 ## UR reader (inkan-ur-reader.html)
 
-A standalone, offline companion to the utility's Transfer-by-QR feature. It
-reads an animated BC-UR QR code shown by the utility back into a local file,
-entirely on your own device — no network, no install. It is one self-contained
-HTML file; its hash is listed in `SHA256SUMS`.
+A standalone, offline companion to the utility's QR features. It reads
+an animated BC-UR QR code shown by the utility back into a local file,
+and it can scan the utility's encrypted signing-key QR, decrypt it with
+your password, and regenerate the key file — entirely on your own
+device: no network, no install. It is one self-contained HTML file; its
+hash is listed in `SHA256SUMS`.
 
 The camera needs a secure context, so serve the verified file locally and open
 it over `http://localhost`:

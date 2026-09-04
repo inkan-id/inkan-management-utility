@@ -11,7 +11,7 @@ use secp256k1::SecretKey;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const VERSION: u8 = 1;
 const KDF_ID_ARGON2ID: u8 = 1;
@@ -80,19 +80,20 @@ pub fn save_modern_encrypted_from_privkey_hex(
 
     // 1) Decode privkey (32 bytes). Scrub the temporary `Vec<u8>` that
     // briefly held the raw private-key bytes before we copied them
-    // into the on-stack `sk_bytes`.
+    // into `sk_bytes`. `sk_bytes` itself is `Zeroizing` so EVERY exit
+    // path — including the `?` early returns below — wipes it on Drop.
     let mut sk_bytes_vec = hex::decode(privkey_hex_no0x)
         .map_err(|e| io_err(format!("bad privkey hex: {e}")))?;
     if sk_bytes_vec.len() != 32 {
         sk_bytes_vec.zeroize();
         return Err(io_err("privkey must be 32 bytes"));
     }
-    let mut sk_bytes = [0u8; 32];
+    let mut sk_bytes = Zeroizing::new([0u8; 32]);
     sk_bytes.copy_from_slice(&sk_bytes_vec);
     sk_bytes_vec.zeroize();
 
     // Validate the secret key early (will also be used inside payload builder)
-    let _ = SecretKey::from_slice(&sk_bytes)
+    let _ = SecretKey::from_slice(&sk_bytes[..])
         .map_err(|e| io_err(format!("invalid secret key: {e}")))?;
 
     // 2) Build ordered, pretty JSON payload (centralized in payload.rs)
@@ -114,9 +115,12 @@ pub fn save_modern_encrypted_from_privkey_hex(
     )
     .expect("argon2 ctor");
 
-    let mut key = [0u8; 32];
+    // `Zeroizing` so the derived AEAD key is wiped on EVERY exit path,
+    // including the `?` early returns below (encrypt error, path
+    // resolution error, write error) — mirrors the decrypt side.
+    let mut key = Zeroizing::new([0u8; 32]);
     argon
-        .hash_password_into(opts.password_utf8, &salt, &mut key)
+        .hash_password_into(opts.password_utf8, &salt, &mut key[..])
         .map_err(|e| io_err(format!("Argon2 error: {e}")))?;
 
     // 4) Nonce and header
@@ -156,7 +160,7 @@ pub fn save_modern_encrypted_from_privkey_hex(
     header.extend_from_slice(&nonce);                         // nonce
 
     // 5) Encrypt (AAD = header)
-    let cipher = XChaCha20Poly1305::new((&key).into());
+    let cipher = XChaCha20Poly1305::new((&*key).into());
     let ciphertext = cipher
         .encrypt((&nonce).into(), Payload { aad: &header, msg: payload_pretty.as_bytes() })
         .map_err(|e| io_err(format!("encrypt error: {e}")))?;
@@ -204,11 +208,13 @@ pub fn save_modern_encrypted_from_privkey_hex(
     let final_path = write_secret_atomic(&target, &blob)
         .map_err(|e| io_err(format!("write {}: {e}", target.display())))?;
 
-    // 7) Zeroize sensitive buffers
-    key.zeroize();
+    // 7) Zeroize sensitive buffers. `key` and `sk_bytes` are `Zeroizing`
+    // and wipe themselves on Drop (all paths); the password is wiped
+    // here on success and by the caller's `Zeroizing` wrapper on error
+    // paths. The salt is public (it's in the file header) but wiping it
+    // is harmless.
     salt.zeroize();
     opts.password_utf8.zeroize();
-    sk_bytes.zeroize();
 
     // 8) Return the actual final path for UI display
     Ok(final_path)

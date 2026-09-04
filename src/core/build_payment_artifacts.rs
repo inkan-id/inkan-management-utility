@@ -19,7 +19,10 @@ use crate::core::identity_artifacts::{
     redelegation_unpaid_filename, revocation_paid_filename, revocation_unpaid_filename,
     x_only_hex_from_uncompressed_0x04, PaidMode,
 };
+use crate::core::abi::load_abi;
+use crate::core::decoder::decode_calldata_to_json;
 use crate::core::secure_write::write_secret_atomic;
+use crate::core::types::DecodedOne;
 use crate::core::util::unique_path;
 
 const README_DELEGATION_READY_TO_BROADCAST: &str =
@@ -145,12 +148,33 @@ pub fn op_config_for_pay_from_envelope(env: &Value) -> Option<BuildOpConfig> {
     let kind = env.get("kind")?.as_str()?;
 
     let to_x = |s: &str| x_only_hex_from_uncompressed_0x04(s).ok();
-    let single_step_decoded = || -> Option<&Value> {
-        env.get("steps")?
+    // SECURITY: derive the operation's participants by re-decoding the
+    // SIGNED bytes in `calldata.raw` — never by reading the envelope's
+    // self-declared `calldata.decoded` JSON. The offline verifier binds
+    // `raw` to the user's signatures and checks the decoded FUNCTION
+    // NAME against metadata.operation, but nothing binds `decoded`'s
+    // field values to `raw`; a hostile counterparty could otherwise put
+    // truthful bytes in `raw` (which is what actually gets funded
+    // on-chain) while `decoded` names different pubkeys — and the
+    // filenames built below are the sponsor's only statement of WHOSE
+    // operation they paid for. Re-decoding is behavior-identical for
+    // honest envelopes: the producer generates `decoded` with this same
+    // `decode_calldata_to_json` on these same bytes
+    // (sponsored_identity_bundle.rs). Any decode failure — or a decode
+    // whose shape doesn't match the envelope kind — returns None, which
+    // the pay flow treats as a refusal.
+    let decode_first_step_raw = || -> Option<(Option<DecodedOne>, Option<DecodedOne>)> {
+        let raw = env
+            .get("steps")?
             .as_array()?
             .first()?
             .get("calldata")?
-            .get("decoded")
+            .get("raw")?
+            .as_str()?;
+        let bytes = hex::decode(raw.strip_prefix("0x")?).ok()?;
+        let abi = load_abi().ok()?;
+        let (_func_name, first, second) = decode_calldata_to_json(&abi, &bytes).ok()?;
+        Some((first, second))
     };
 
     match kind {
@@ -168,10 +192,12 @@ pub fn op_config_for_pay_from_envelope(env: &Value) -> Option<BuildOpConfig> {
             })
         }
         "inkan_sponsored_delegation_file_v1" => {
-            let dec = single_step_decoded()?;
-            let d = dec.get("delegation")?;
-            let dx = to_x(d.get("delegatorPubkey")?.as_str()?)?;
-            let ex = to_x(d.get("delegateePubkey")?.as_str()?)?;
+            let d = match decode_first_step_raw()? {
+                (Some(DecodedOne::Delegation(d)), None) => d,
+                _ => return None,
+            };
+            let dx = to_x(&d.delegatorPubkey)?;
+            let ex = to_x(&d.delegateePubkey)?;
             Some(BuildOpConfig {
                 op_label: "Delegation".into(),
                 doc: env.clone(),
@@ -184,10 +210,12 @@ pub fn op_config_for_pay_from_envelope(env: &Value) -> Option<BuildOpConfig> {
             })
         }
         "inkan_sponsored_revocation_file_v1" => {
-            let dec = single_step_decoded()?;
-            let r = dec.get("revocation")?;
-            let rx = to_x(r.get("revokerPubkey")?.as_str()?)?;
-            let ex = to_x(r.get("revokeePubkey")?.as_str()?)?;
+            let r = match decode_first_step_raw()? {
+                (Some(DecodedOne::Revocation(r)), None) => r,
+                _ => return None,
+            };
+            let rx = to_x(&r.revokerPubkey)?;
+            let ex = to_x(&r.revokeePubkey)?;
             Some(BuildOpConfig {
                 op_label: "Revocation".into(),
                 doc: env.clone(),
@@ -200,12 +228,15 @@ pub fn op_config_for_pay_from_envelope(env: &Value) -> Option<BuildOpConfig> {
             })
         }
         "inkan_sponsored_redelegation_file_v1" => {
-            let dec = single_step_decoded()?;
-            let r = dec.get("revocation")?;
-            let d = dec.get("delegation")?;
-            let rx = to_x(r.get("revokerPubkey")?.as_str()?)?;
-            let ex = to_x(r.get("revokeePubkey")?.as_str()?)?;
-            let nx = to_x(d.get("delegateePubkey")?.as_str()?)?;
+            // The combo decode returns (delegation, revocation) in that
+            // order — see `decode_calldata_to_json`.
+            let (d, r) = match decode_first_step_raw()? {
+                (Some(DecodedOne::Delegation(d)), Some(DecodedOne::Revocation(r))) => (d, r),
+                _ => return None,
+            };
+            let rx = to_x(&r.revokerPubkey)?;
+            let ex = to_x(&r.revokeePubkey)?;
+            let nx = to_x(&d.delegateePubkey)?;
             Some(BuildOpConfig {
                 op_label: "Re-delegation".into(),
                 doc: env.clone(),
@@ -218,9 +249,11 @@ pub fn op_config_for_pay_from_envelope(env: &Value) -> Option<BuildOpConfig> {
             })
         }
         "inkan_sponsored_permanent_invalidation_file_v1" => {
-            let dec = single_step_decoded()?;
-            let inv = dec.get("invalidation")?;
-            let kx = to_x(inv.get("invalidatedPubkey")?.as_str()?)?;
+            let inv = match decode_first_step_raw()? {
+                (Some(DecodedOne::Invalidation(inv)), None) => inv,
+                _ => return None,
+            };
+            let kx = to_x(&inv.invalidatedPubkey)?;
             Some(BuildOpConfig {
                 op_label: "Permanent invalidation".into(),
                 doc: env.clone(),

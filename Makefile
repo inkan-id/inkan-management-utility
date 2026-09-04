@@ -52,9 +52,10 @@ release-docker:
 		$(DOCKER_IMG) \
 		make release
 
-# Run the test suite inside the Docker image. Useful for hosts that
-# don't have GTK dev libs installed (the rfd dep needs them at build
-# time on Linux). Reuses target/ between runs, so it's incremental.
+# Run the test suite inside the Docker image, for parity with the
+# release environment. Reuses target/ between runs, so it's incremental.
+# (The old GTK/rfd rationale is gone — rfd was removed and is on the
+# check-deps forbidden list.)
 test-docker:
 	docker build -t $(DOCKER_IMG) .
 	docker run --rm \

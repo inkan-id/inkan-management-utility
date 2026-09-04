@@ -33,7 +33,7 @@
 <body>
 <main>
   <h1>Inkan UR Reader</h1>
-  <div class="muted">Reads an animated BC-UR QR code into a local file.</div>
+  <div class="muted">Reads an animated BC-UR QR code into a local file, or imports a NIP-49-encrypted key.</div>
 
   <div id="status"></div>
   <div class="row">
@@ -52,6 +52,27 @@
       <button id="saveenc">Save encrypted file</button>
     </div>
     <div id="encstatus" class="muted"></div>
+  </div>
+
+  <div id="nckey" style="display:none">
+    <div class="row">This QR holds an encrypted key (NIP-49 / ncryptsec).</div>
+    <div class="row muted">Enter the one-off transfer password set when the QR was displayed. Throw the password away afterwards.</div>
+    <div class="row">
+      <input id="ncpw" type="password" placeholder="transfer password" size="28" autocomplete="off">
+      <button id="ncdecrypt" class="primary">Decrypt key</button>
+    </div>
+    <div id="ncresult" style="display:none">
+      <div class="row">Key npub: <span id="ncnpub" style="word-break:break-all;font-family:ui-monospace,Menlo,monospace;font-size:13px;color:#cfe"></span></div>
+      <div class="row muted">Verify this npub matches the one shown next to the QR code before using the key.</div>
+      <div class="row">
+        <label>Key name </label>
+        <input id="ncnick" placeholder="nickname (optional)" size="20">
+        <button id="ncsave" class="primary">Save key file</button>
+        <button id="ncagain">Scan another</button>
+      </div>
+      <div class="row muted">Saves the full plaintext key file (all key formats). Keep it protected like any private key.</div>
+    </div>
+    <div id="ncstatus" class="muted"></div>
   </div>
 
   <div id="result">

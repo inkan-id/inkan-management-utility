@@ -3,7 +3,6 @@
 //! across Build-Identity and Quick-Identity.
 
 use crate::core::keygen::KeyRecord;
-use crate::core::types::BatchEntryOut;
 
 /// Input envelope to `passwords::write_all_identity_files` (and to the
 /// sponsor-bundle builder).
@@ -11,7 +10,6 @@ use crate::core::types::BatchEntryOut;
 pub struct DraftIdentity {
     pub identity_name: String,
     pub key_records: Vec<KeyRecord>,
-    pub delegations: Vec<BatchEntryOut>,
     pub use_same_password: bool,
     /// Sponsor flow always uses `true`.
     pub delegation_single_batch_file: bool,
@@ -95,7 +93,10 @@ pub const PUBKEY_PREFIX_LEN: usize = 8;
 
 /// First `PUBKEY_PREFIX_LEN` hex characters of a hex string.
 pub fn pubkey_prefix(hex: &str) -> &str {
-    &hex[..PUBKEY_PREFIX_LEN.min(hex.len())]
+    // Byte-indexed slicing panics if the index lands inside a
+    // multi-byte character; legitimate inputs are ASCII hex, so fall
+    // back to an empty prefix on anything else instead of crashing.
+    hex.get(..PUBKEY_PREFIX_LEN.min(hex.len())).unwrap_or("")
 }
 
 /// Convert an uncompressed `0x04 || X || Y` pubkey hex (130 hex
@@ -112,6 +113,11 @@ pub fn x_only_hex_from_uncompressed_0x04(uncompressed_0x04_hex: &str) -> Result<
             "uncompressed pubkey is the wrong length ({} hex chars, expected 130)",
             raw.len()
         ));
+    }
+    // Validate before byte-slicing: a 130-byte string containing
+    // multi-byte characters would otherwise panic on the slice below.
+    if !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("uncompressed pubkey contains non-hex characters".to_string());
     }
     Ok(raw[2..2 + 64].to_ascii_lowercase())
 }

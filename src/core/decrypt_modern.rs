@@ -49,18 +49,30 @@ fn try_parse_header_at(buf: &[u8], off: usize) -> Option<Header> {
     let p_cost = buf[i];
     i += 1;
 
-    // u8 salt_len, then salt
+    // u8 salt_len, then salt. The exact-length requirement here (not
+    // just a bounds check) is load-bearing: the format always writes
+    // salt_len = 16 and nonce_len = 24, and rejecting anything else at
+    // parse time is what lets `parse_header` fall through to offset 8
+    // when the 8 random noise bytes of a noise-prefixed file happen to
+    // start with [VERSION, KDF_ID] (~1 in 65,536 encryptions). In that
+    // collision the offset-0 misparse reads salt_len from a high byte
+    // of the real t_cost — always 0, never 16 — so it can never be
+    // mistaken for a valid header once the length is enforced. Without
+    // this, the misparse "won" and a legitimately encrypted file was
+    // reported as wrong-password forever.
     if buf.len() < i + 1 { return None; }
     let salt_len = buf[i] as usize;
     i += 1;
+    if salt_len != SALT_LEN_EXPECTED { return None; }
     if buf.len() < i + salt_len { return None; }
     let salt = buf[i..i + salt_len].to_vec();
     i += salt_len;
 
-    // u8 nonce_len, then nonce
+    // u8 nonce_len, then nonce (exact length required — see above).
     if buf.len() < i + 1 { return None; }
     let nonce_len = buf[i] as usize;
     i += 1;
+    if nonce_len != NONCE_LEN_EXPECTED { return None; }
     if buf.len() < i + nonce_len { return None; }
     let nonce = buf[i..i + nonce_len].to_vec();
     i += nonce_len;
@@ -81,6 +93,10 @@ fn try_parse_header_at(buf: &[u8], off: usize) -> Option<Header> {
 }
 
 /// Parse the header, trying without noise first, then with 8-byte noise.
+/// `try_parse_header_at` only accepts a candidate with the exact
+/// salt/nonce lengths the format writes, so a noise prefix that
+/// happens to collide with [VERSION, KDF_ID] misparses at offset 0,
+/// is rejected there, and the real header at offset 8 still wins.
 fn parse_header(buf: &[u8]) -> Option<Header> {
     if let Some(h) = try_parse_header_at(buf, 0) {
         return Some(h);

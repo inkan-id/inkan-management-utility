@@ -83,17 +83,22 @@ pub fn write_hot_signer_plaintext(
         private_key_hex: &rec.privateKeyHex,
         eth_address: &rec.address,
     };
+    // Serialize into an explicitly wiped intermediate — the JSON string
+    // carries the plaintext private key, and `format!` below copies it
+    // into a second buffer. Both get zeroized.
+    let mut payload_json = serde_json::to_string_pretty(&signer_payload)?;
     let mut hot_content = format!(
         "UNENCRYPTED HOT SIGNER KEY FILE\n\
          Keep this file protected. Do not share.\n\n\
          {}\n",
-        serde_json::to_string_pretty(&signer_payload)?
+        payload_json
     );
-    write_secret_atomic(path, hot_content.as_bytes())
-        .with_context(|| format!("writing {}", path.display()))?;
+    payload_json.zeroize();
+    let res = write_secret_atomic(path, hot_content.as_bytes())
+        .with_context(|| format!("writing {}", path.display()));
     // The plaintext private key transited through this `String`. Wipe
-    // the buffer's bytes before drop so the heap allocator's free list
-    // doesn't carry the privkey forward.
+    // the buffer's bytes before drop — on the error path too — so the
+    // heap allocator's free list doesn't carry the privkey forward.
     hot_content.zeroize();
-    Ok(())
+    res.map(|_| ())
 }

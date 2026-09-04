@@ -1,7 +1,5 @@
-//! In-app file picker — experimental alternative to the rfd / GTK
-//! native dialog used elsewhere in the app. Currently exercised only
-//! by Quick KPR's two key-file slots; the rest of the app continues
-//! to call `crate::ui::file_picker::pick_with_zip_descent` for now.
+//! In-app file picker used by every file-loading flow in the app
+//! (the rfd / GTK native dialog it replaced is gone).
 //!
 //! Visual register (matches the rest of the GUI):
 //!   - Same panel / button styling as every other screen.
@@ -19,8 +17,8 @@
 //! on the slot isn't a concern.
 //!
 //! Zip-descent: when the user opens a `.zip` entry, we extract it to
-//! a temp dir rooted in the app's CWD (consistent with the rfd path's
-//! convention), push the [`TempDir`] onto `state.temp_dirs`, and
+//! an OS temp dir (see `enter_zip` for why not the CWD), push the
+//! [`TempDir`] onto `state.temp_dirs`, and
 //! navigate the picker into the extracted dir. If the user picks a
 //! file from inside that extraction, the relevant `TempDir` is moved
 //! into the [`PickedResult`] so the caller can keep it alive while
@@ -158,8 +156,8 @@ fn store_pending_pick(r: PickedResult) {
 /// re-materializes every UI row each frame, so even visiting such a
 /// directory once is enough to lock up the GUI. Beyond this cap the
 /// loop bails out and a non-interactive informational row is added
-/// at the bottom of the file list. The user can navigate with the
-/// Path field at the top of the picker.
+/// at the bottom of the file list. The user recovers by descending
+/// into a subdirectory via the breadcrumb / list navigation.
 const MAX_LISTED_ENTRIES: usize = 5000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -728,13 +726,13 @@ fn draw_picker_body(
                             // directory had more than `MAX_LISTED_ENTRIES`
                             // children. Tells the user the listing was
                             // capped without giving them anything to
-                            // click — they recover by typing a more
-                            // specific path in the Path field above.
+                            // click — they recover by navigating into a
+                            // subdirectory.
                             if state.listing_truncated {
                                 ui.add_space(4.0);
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "  ⋯ listing capped at {} entries — refine your path to see the rest",
+                                        "  ⋯ listing capped at {} entries — open a subfolder to see more",
                                         MAX_LISTED_ENTRIES
                                     ))
                                     .italics()

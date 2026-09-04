@@ -1,6 +1,6 @@
 [package]
 name = "inkan-management-utility-gui"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "Inkan Management Utility — offline desktop quick flows (Quick Identity / Quick Key Pair Replacement)"
 
@@ -68,6 +68,10 @@ chacha20poly1305 = "0.10"
 # no networking.
 aes-gcm = "0.10"
 pbkdf2 = "0.12"
+# NIP-49 (ncryptsec) key-QR export: scrypt KDF (already in the lock via
+# eth-keystore) and NFKC password normalization required by the spec.
+scrypt = { version = "0.10", default-features = false }
+unicode-normalization = "0.1"
 secp256k1 = { version = "0.28", features = ["rand"] }
 zeroize = { version = "1", features = ["zeroize_derive"] }
 sha2 = "0.10"

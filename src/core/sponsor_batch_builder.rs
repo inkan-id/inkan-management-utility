@@ -13,7 +13,9 @@ use crate::core::sponsor_offline_verify::verify_instruction_envelope_offline;
 
 #[derive(Debug, Clone)]
 pub struct SponsorBuildParams {
-    pub payer_privkey: String,
+    /// `Zeroizing` — this is the sponsor's plaintext private key; every
+    /// clone of these params wipes it on drop.
+    pub payer_privkey: zeroize::Zeroizing<String>,
     pub starting_nonce: u64,
     pub gas_limit_per_tx: u64,
     pub max_fee_per_gas: u64,
@@ -288,6 +290,14 @@ fn parse_auth_tuple(v: &Value) -> Result<Eip7702AuthorizationTuple> {
         .parse::<Address>()?;
     let nonce = obj.get("nonce").and_then(|x| x.as_u64()).unwrap_or(0);
     let y_parity = obj.get("yParity").and_then(|x| x.as_u64()).unwrap_or(0);
+    // The tuple is RLP-encoded with the RAW yParity (signing.rs), while
+    // ECDSA recovery in the offline verifier uses `yParity & 1` — so a
+    // value outside {0, 1} could verify clean yet produce a tuple that
+    // clients reject or skip on-chain. Refuse it here as well
+    // (defense-in-depth behind the verifier's E_*_YPARITY checks).
+    if y_parity > 1 {
+        return Err(anyhow!("auth.yParity must be 0 or 1 (got {y_parity})"));
+    }
     let r = obj
         .get("r")
         .and_then(|x| x.as_str())

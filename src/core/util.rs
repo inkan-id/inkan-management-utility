@@ -1,6 +1,5 @@
 use anyhow::{anyhow, Result};
 use ethers_core::types::{Address, U256};
-use std::collections::HashMap;
 use std::path::Path;
 
 /// Pick a non-clobbering output path. If `target` doesn't exist, returns
@@ -48,24 +47,6 @@ pub fn unique_path(target: &Path) -> Result<std::path::PathBuf> {
     ))
 }
 
-/// Display a filesystem path as `./relative/form` when it lives inside the
-/// current working directory, otherwise as the absolute path. We never
-/// produce `../` traversal — those forms read worse than absolute paths.
-///
-/// Purely a presentation helper. The internal value the app stores and acts
-/// on is unchanged; this is only for what the user sees in screen labels.
-pub fn display_relative_path(path: &Path) -> String {
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Ok(rel) = path.strip_prefix(&cwd) {
-            if rel.as_os_str().is_empty() {
-                return "./".to_string();
-            }
-            return format!("./{}", rel.display());
-        }
-    }
-    path.display().to_string()
-}
-
 pub fn parse_u256_any(s: &str) -> Result<U256> {
     Ok(if let Some(x) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         U256::from_str_radix(x, 16)?
@@ -96,67 +77,7 @@ pub fn u256_to_be32(x: U256) -> Vec<u8> {
     b.to_vec()
 }
 
-
-/// Internal: parse dotenv-style K=V lines into a map.
-/// - Ignores blank lines and lines starting with `#`
-/// - Splits on the first '='
-/// - Trims whitespace
-/// - Supports surrounding single or double quotes
-/// - Last duplicate key wins
-fn parse_kv_env(contents: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-
-    for line in contents.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-
-        let Some(eq) = trimmed.find('=') else { continue; };
-        let (k, vraw) = trimmed.split_at(eq);
-        let key = k.trim().to_string();
-
-        let mut val = vraw[1..].trim().to_string();
-
-        // Remove matching quotes
-        if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
-            || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
-        {
-            val = val[1..val.len() - 1].to_string();
-        }
-
-        out.insert(key, val);
-    }
-
-    out
-}
-
-/// Dotenv-style parser for delegation info files (backwards compatible).
-pub fn parse_delegation_env(contents: &str) -> HashMap<String, String> {
-    parse_kv_env(contents)
-}
-
-/// Dotenv-style parser for revocation info files (same rules as delegation).
-pub fn parse_revocation_env(contents: &str) -> HashMap<String, String> {
-    parse_kv_env(contents)
-}
-
-/// Dotenv-style parser for re-delegation info files (same rules as delegation).
-pub fn parse_redelegation_env(contents: &str) -> HashMap<String, String> {
-    parse_kv_env(contents)
-}
-
-/// Dotenv-style parser for permanent invalidation info files (same rules as delegation).
-pub fn parse_permanent_invalidation_env(contents: &str) -> HashMap<String, String> {
-    parse_kv_env(contents)
-}
-
-/// Dotenv-style parser for ETH transfer info files (same rules as delegation).
-pub fn parse_eth_transfer_env(contents: &str) -> HashMap<String, String> {
-    parse_kv_env(contents)
-}
-
-/// Prefill value for intent nonce from load-from-file maps (`INTENT_NONCE`).
-pub fn prefill_intent_nonce(map: &HashMap<String, String>) -> Option<&String> {
-    map.get("INTENT_NONCE")
-}
+// The dotenv-style `parse_*_env` helpers and `display_relative_path`
+// that used to live here belonged to a removed load-from-file path and
+// had no remaining callers; they were deleted in the 2026-09 security
+// hardening pass rather than left as an unused parsing surface.

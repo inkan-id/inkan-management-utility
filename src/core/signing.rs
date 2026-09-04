@@ -27,7 +27,17 @@ pub fn normalize_signature_low_s(mut sig: Signature) -> Signature {
     let half = n / U256::from(2u64);
     if sig.s > half {
         let new_s = n - sig.s;
-        let new_v = if sig.v == 27 { 28 } else { 27 };
+        // Negating s flips the recovery parity. Handle both v domains a
+        // signer library might hand us (27/28 pre-EIP-155, 0/1 raw
+        // parity); anything else is left untouched — downstream
+        // explicit v matches reject unexpected domains loudly.
+        let new_v = match sig.v {
+            27 => 28,
+            28 => 27,
+            0 => 1,
+            1 => 0,
+            other => other,
+        };
         sig.s = new_s;
         sig.v = new_v;
     }
@@ -127,10 +137,27 @@ pub fn decode_signed_tx_and_recover(
     let max_fee: U256 = r.at(3)?.as_val()?;
     let gas: U256 = r.at(4)?.as_val()?;
     let to_bytes: Vec<u8> = r.at(5)?.as_val()?;
+    // `Address::from_slice` panics on wrong length — reject (this also
+    // rejects contract-creation txs, whose `to` is empty; this decoder
+    // only ever handles calls to a known contract).
+    if to_bytes.len() != 20 {
+        return Err(anyhow!(
+            "tx `to` field is {} bytes; expected a 20-byte address",
+            to_bytes.len()
+        ));
+    }
     let to = Address::from_slice(&to_bytes);
     let value: U256 = r.at(6)?.as_val()?;
     let data: Vec<u8> = r.at(7)?.as_val()?;
-    // accessList at 8 ignored for now
+    // The sighash is recomputed below with an EMPTY access list. A tx
+    // carrying a non-empty one would recover a wrong (garbage) sender
+    // instead of erroring — refuse it instead. This app never produces
+    // access lists.
+    if r.at(8)?.item_count()? != 0 {
+        return Err(anyhow!(
+            "tx has a non-empty access list; unsupported by this decoder"
+        ));
+    }
     let y_parity: u8 = r.at(9)?.as_val()?;
     let r_bytes: Vec<u8> = r.at(10)?.as_val()?;
     let s_bytes: Vec<u8> = r.at(11)?.as_val()?;
@@ -159,6 +186,13 @@ pub fn decode_signed_tx_and_recover(
     };
 
     let from_addr = sig.recover(sighash)?;
+
+    // `U256::as_u64` panics on overflow; bounds-check first so a
+    // malformed tx errors instead of crashing the app.
+    let u64_max = U256::from(u64::MAX);
+    if chain_id > u64_max || nonce > u64_max {
+        return Err(anyhow!("tx chainId/nonce exceeds u64 range"));
+    }
 
     Ok((
         chain_id.as_u64(),

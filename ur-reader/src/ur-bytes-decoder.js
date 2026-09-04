@@ -121,13 +121,24 @@ export class URBytesDecoder {
     } catch {
       return false; // unreadable frame (blur/partial) — ignore, keep scanning
     }
+    // Sanity bounds on the first frame that locks the stream shape.
+    // seqLen = 0 would make isComplete() true immediately (an empty
+    // "decoded" message with a matching CRC of nothing), and a huge
+    // seqLen would let a hostile stream grow the fragment map without
+    // bound. 65535 frames is far beyond any payload this app emits.
     if (this.seqLen === null) {
+      if (!Number.isInteger(part.seqLen) || part.seqLen < 1 || part.seqLen > 65535) {
+        return false;
+      }
+      if (part.data.length < 1) return false;
       this.seqLen = part.seqLen;
       this.msgLen = part.msgLen;
       this.checksum = part.checksum;
       this.fragLen = part.data.length;
     } else if (part.seqLen !== this.seqLen || part.checksum !== this.checksum) {
       return false; // a part from a different message — ignore
+    } else if (part.data.length !== this.fragLen) {
+      return false; // fragments of one message are all the same length
     }
     if (part.seq >= 1 && part.seq <= this.seqLen && !this.fragments.has(part.seq)) {
       this.fragments.set(part.seq, Uint8Array.from(part.data));

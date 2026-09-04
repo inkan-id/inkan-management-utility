@@ -10,6 +10,7 @@ use std::path::Path;
 use crate::core::abi::load_abi;
 use crate::core::decoder::decode_calldata_to_json;
 use crate::core::defaults::Defaults;
+use crate::core::types::DecodedOne;
 
 #[derive(Debug, Clone)]
 pub struct VerifyFailure {
@@ -245,6 +246,66 @@ pub fn verify_instruction_envelope_offline(env: &Value) -> VerifyReport {
         );
     }
 
+    // ── Bind the envelope `kind` to the step SET ─────────────────────
+    // Every per-step check below validates a step in isolation, and a
+    // step is only ever self-signed — anyone can produce a fully valid
+    // step for keys they control. What makes the verifier's "ok" a
+    // statement about the WHOLE envelope is binding the kind (the label
+    // the sponsor decides on, and the thing the paid artifact is named
+    // after — which is derived from steps[0] only) to every step:
+    //   1. the four single-operation kinds carry exactly one step, so
+    //      nothing can ride behind a truthful steps[0];
+    //   2. every step's calldata must decode to the function the KIND
+    //      implies (per-step metadata.operation is envelope-declared
+    //      and only proves internal consistency, never relevance);
+    //   3. identity-creation steps must form one linear delegation
+    //      chain (checked after the loop via `chain_legs`).
+    // The builder only ever emits exactly these shapes (single-op
+    // envelopes are built with stepCount 1; identity creation emits
+    // leg i = key[i] → key[i+1], and the UI caps the chain at 16 keys
+    // = 15 legs), so these bounds reject nothing the utility has ever
+    // produced. MAX_STEPS also bounds the ECDSA-recovery work a
+    // hostile file can demand before any signature has been checked.
+    const IDENTITY_CREATION_KIND: &str = "inkan_sponsored_identity_creation_file_v1";
+    const MAX_STEPS: usize = 16;
+    if steps.len() > MAX_STEPS {
+        fail(
+            &mut failures,
+            "E_STEPS_MAX",
+            format!(
+                "steps.len()={} exceeds the maximum of {MAX_STEPS}",
+                steps.len()
+            ),
+        );
+    }
+    let expected_func_for_kind = match kind {
+        IDENTITY_CREATION_KIND => Some("createDelegationEvent"),
+        "inkan_sponsored_delegation_file_v1" => Some("createDelegationEvent"),
+        "inkan_sponsored_revocation_file_v1" => Some("createRevocationEvent"),
+        "inkan_sponsored_redelegation_file_v1" => {
+            Some("createRevocationEventFollowedByDelegationEvent")
+        }
+        "inkan_sponsored_permanent_invalidation_file_v1" => {
+            Some("createPermanentInvalidationEvent")
+        }
+        // Unknown kinds already failed E_KIND above.
+        _ => None,
+    };
+    if kind != IDENTITY_CREATION_KIND && expected_func_for_kind.is_some() && steps.len() != 1 {
+        fail(
+            &mut failures,
+            "E_KIND_STEP_COUNT",
+            format!(
+                "kind {kind} names a single operation but the envelope carries {} steps — \
+                 a sponsor batch would fund every one of them",
+                steps.len()
+            ),
+        );
+    }
+    // (delegatorPubkey, delegateePubkey) per decoded identity-creation
+    // leg, for the post-loop chain-coherence check.
+    let mut chain_legs: Vec<(String, String)> = Vec::new();
+
     let abi = load_abi().ok();
     for (i, step) in steps.iter().enumerate() {
         let md = step.get("metadata").and_then(|x| x.as_object());
@@ -276,12 +337,29 @@ pub fn verify_instruction_envelope_offline(env: &Value) -> VerifyReport {
                 format!("step[{i}] metadata.includeClearAuth must be true"),
             );
         }
-        if auth.get("clear").is_none() || auth.get("clear").unwrap().is_null() {
-            fail(
+        match auth.get("clear") {
+            None => fail(
                 &mut failures,
                 "E_CLEAR_REQUIRED",
                 format!("step[{i}] authorizations.clear must be present and non-null"),
-            );
+            ),
+            Some(clear) if clear.is_null() => fail(
+                &mut failures,
+                "E_CLEAR_REQUIRED",
+                format!("step[{i}] authorizations.clear must be present and non-null"),
+            ),
+            // Shape check here, not at the `as_object()` gate below:
+            // that gate sits inside the install-present arm and has no
+            // else, so a non-object `clear` (string, number, array,
+            // bool) would otherwise skip the ENTIRE clear-authorization
+            // suite — chainId, zero-address, nonce, ECDSA recovery —
+            // and the envelope would verify clean.
+            Some(clear) if !clear.is_object() => fail(
+                &mut failures,
+                "E_CLEAR_SHAPE",
+                format!("step[{i}] authorizations.clear must be a JSON object"),
+            ),
+            Some(_) => {}
         }
 
         let domain = intent.get("domain").and_then(|x| x.as_object());
@@ -521,8 +599,24 @@ pub fn verify_instruction_envelope_offline(env: &Value) -> VerifyReport {
                     format!("step[{i}] install.address mismatch"),
                 );
             }
-            if let Ok(addr) = parse_addr(addr_s) {
-                match recover_auth_signer(chain, addr, nonce, r, s, yp) {
+            // The signed EIP-7702 tuple carries the RAW yParity, so a
+            // value outside {0, 1} (which recovery below would silently
+            // mask with `& 1`) must fail here — the builder RLP-encodes
+            // it verbatim and clients treat such tuples differently.
+            if yp > 1 {
+                fail(
+                    &mut failures,
+                    "E_INSTALL_YPARITY",
+                    format!("step[{i}] install.yParity must be 0 or 1"),
+                );
+            }
+            // The parse is MANDATORY: `addr_eq` above is a
+            // case-insensitive string comparison and accepts e.g. an
+            // uppercase `0X` prefix that `parse_addr` rejects, so a
+            // silent `if let Ok` gate here would skip ECDSA recovery
+            // entirely on such input and record no failure.
+            match parse_addr(addr_s) {
+                Ok(addr) => match recover_auth_signer(chain, addr, nonce, r, s, yp) {
                     Ok(rec) => {
                         if !addr_eq(&format!("{:#x}", rec), user) {
                             fail(
@@ -537,7 +631,12 @@ pub fn verify_instruction_envelope_offline(env: &Value) -> VerifyReport {
                         "E_INSTALL_RECOVER",
                         format!("step[{i}] install recovery failed: {e:#}"),
                     ),
-                }
+                },
+                Err(e) => fail(
+                    &mut failures,
+                    "E_INSTALL_ADDR",
+                    format!("step[{i}] install.address is not a parseable address: {e:#}"),
+                ),
             }
 
             if let Some(clear) = auth.get("clear").and_then(|x| x.as_object()) {
@@ -568,23 +667,41 @@ pub fn verify_instruction_envelope_offline(env: &Value) -> VerifyReport {
                         format!("step[{i}] clear nonce must equal install nonce + 1"),
                     );
                 }
-                if let Ok(c_addr) = parse_addr(c_addr_s) {
-                    match recover_auth_signer(c_chain, c_addr, c_nonce, c_r, c_s, c_yp) {
-                        Ok(rec) => {
-                            if !addr_eq(&format!("{:#x}", rec), user) {
-                                fail(
-                                    &mut failures,
-                                    "E_CLEAR_RECOVER",
-                                    format!("step[{i}] clear signer mismatch"),
-                                );
+                // Same rationale as the install-side checks above: raw
+                // yParity must be 0/1, and the address parse is
+                // mandatory (a silent skip here would suppress ECDSA
+                // recovery on e.g. an `0X`-prefixed address).
+                if c_yp > 1 {
+                    fail(
+                        &mut failures,
+                        "E_CLEAR_YPARITY",
+                        format!("step[{i}] clear.yParity must be 0 or 1"),
+                    );
+                }
+                match parse_addr(c_addr_s) {
+                    Ok(c_addr) => {
+                        match recover_auth_signer(c_chain, c_addr, c_nonce, c_r, c_s, c_yp) {
+                            Ok(rec) => {
+                                if !addr_eq(&format!("{:#x}", rec), user) {
+                                    fail(
+                                        &mut failures,
+                                        "E_CLEAR_RECOVER",
+                                        format!("step[{i}] clear signer mismatch"),
+                                    );
+                                }
                             }
+                            Err(e) => fail(
+                                &mut failures,
+                                "E_CLEAR_RECOVER",
+                                format!("step[{i}] clear recovery failed: {e:#}"),
+                            ),
                         }
-                        Err(e) => fail(
-                            &mut failures,
-                            "E_CLEAR_RECOVER",
-                            format!("step[{i}] clear recovery failed: {e:#}"),
-                        ),
                     }
+                    Err(e) => fail(
+                        &mut failures,
+                        "E_CLEAR_ADDR",
+                        format!("step[{i}] clear.address is not a parseable address: {e:#}"),
+                    ),
                 }
             }
         }
@@ -592,7 +709,7 @@ pub fn verify_instruction_envelope_offline(env: &Value) -> VerifyReport {
         if let Some(abi) = abi.as_ref() {
             let metadata_operation = md.get("operation").and_then(|x| x.as_str()).unwrap_or("");
             match decode_calldata_to_json(abi, &call_bytes) {
-                Ok((func, _, _)) => {
+                Ok((func, first, _second)) => {
                     let expected = match metadata_operation {
                         "delegation" => "createDelegationEvent",
                         "revocation" => "createRevocationEvent",
@@ -609,6 +726,28 @@ pub fn verify_instruction_envelope_offline(env: &Value) -> VerifyReport {
                             ),
                         );
                     }
+                    // The check above only proves the step is internally
+                    // consistent (metadata.operation is itself envelope-
+                    // declared). This one binds the step to the envelope
+                    // KIND via the signed raw calldata: the sponsor batch
+                    // funds every step, so every step must be the
+                    // operation the kind names.
+                    if let Some(expected_for_kind) = expected_func_for_kind {
+                        if func != expected_for_kind {
+                            fail(
+                                &mut failures,
+                                "E_KIND_OP",
+                                format!(
+                                    "step[{i}] decoded function {func} is not the operation \
+                                     implied by envelope kind {kind} (expected {expected_for_kind})"
+                                ),
+                            );
+                        } else if kind == IDENTITY_CREATION_KIND {
+                            if let Some(DecodedOne::Delegation(d)) = first {
+                                chain_legs.push((d.delegatorPubkey, d.delegateePubkey));
+                            }
+                        }
+                    }
                 }
                 Err(e) => fail(
                     &mut failures,
@@ -622,6 +761,34 @@ pub fn verify_instruction_envelope_offline(env: &Value) -> VerifyReport {
                 "E_DECODE_PARITY",
                 "unable to load ABI for decode parity checks",
             );
+        }
+    }
+
+    // Identity creation: the steps must form ONE linear delegation
+    // chain — step i's delegatee is step i+1's delegator, exactly the
+    // shape the builder emits (leg i = key[i] → key[i+1]). Combined
+    // with the per-step E_KIND_OP check this makes a verified identity
+    // envelope structurally incapable of carrying an operation that
+    // isn't part of the chain being created. Both pubkeys come out of
+    // the same decoder (0x-prefixed lowercase hex of the signed raw
+    // calldata), so equality is the whole comparison. Only run when
+    // every step contributed a leg — otherwise an earlier failure
+    // (shape, decode, E_KIND_OP) already marks the envelope bad.
+    if kind == IDENTITY_CREATION_KIND && chain_legs.len() == steps.len() {
+        for i in 0..chain_legs.len().saturating_sub(1) {
+            let (_, delegatee) = &chain_legs[i];
+            let (next_delegator, _) = &chain_legs[i + 1];
+            if !delegatee.eq_ignore_ascii_case(next_delegator) {
+                fail(
+                    &mut failures,
+                    "E_CHAIN_COHERENCE",
+                    format!(
+                        "step[{i}] delegatee does not match step[{}] delegator — \
+                         identity-creation steps must form one linear delegation chain",
+                        i + 1
+                    ),
+                );
+            }
         }
     }
 

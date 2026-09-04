@@ -851,6 +851,17 @@ pub fn password_field_with_focus(
         if request_focus {
             text_resp.request_focus();
         }
+        // egui's TextEdit feeds the UNMASKED text into an undo stack
+        // stored in `ctx.memory`, where it would outlive the modal and
+        // the app-side `Zeroizing` wipe (it never touches disk — eframe
+        // is built without persistence — but it would sit in RAM until
+        // process exit). Clear it every frame: undo on a masked field
+        // is useless, and this keeps typed passwords out of long-lived
+        // widget state.
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), text_resp.id) {
+            state.clear_undoer();
+            state.store(ui.ctx(), text_resp.id);
+        }
         // Enter while the password input is focused means "submit".
         // Caller (a modal's draw) treats this the same as a click on
         // the OK button.

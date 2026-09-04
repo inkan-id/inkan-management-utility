@@ -4,16 +4,12 @@ use anyhow::{anyhow, Result};
 use std::fs;
 use std::path::PathBuf;
 
-use crate::core::abi::load_abi;
-use crate::core::defaults::Defaults;
 use crate::core::hot_signer_plaintext::build_hot_signer_plaintext_filename;
 use crate::core::identity_artifacts::{
     identity_creation_unpaid_filename, sanitize_filename, validate_user_filename, DraftIdentity,
 };
 use crate::core::identity_writer::{write_all_identity_files, IdentityCreationOutput};
 use crate::core::keygen;
-use crate::core::process::{process_item, BatchOpts};
-use crate::core::types::{BatchEntryOut, Item};
 
 /// Final filenames produced by the Quick Identity flow. Held by the
 /// result view so the same filenames the user reads on screen also
@@ -33,10 +29,10 @@ pub struct QuickIdentityResult {
 /// 1. Validates the identity name (typed-error path).
 /// 2. Allocates a fresh `./<name>-Inkan-ID/` directory.
 /// 3. Generates three keypairs (Master / Intermediate / Signer).
-/// 4. Builds two delegations (A→B, B→C).
-/// 5. Calls the standard write pipeline.
-/// 6. Renames artifacts to the Quick-flow user-facing filenames.
-/// 7. Writes the `NEXT_STEPS.txt` summary.
+/// 4. Calls the standard write pipeline (which builds the sponsored
+///    EIP-7702 delegation envelope).
+/// 5. Renames artifacts to the Quick-flow user-facing filenames.
+/// 6. Writes the `NEXT_STEPS.txt` summary.
 pub async fn run_quick_identity(name: &str, password: &str) -> Result<QuickIdentityResult> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -58,51 +54,16 @@ pub async fn run_quick_identity(name: &str, password: &str) -> Result<QuickIdent
         ));
     }
 
-    // Three fresh keypairs (default chain length).
+    // Three fresh keypairs (default chain length). The sponsored
+    // EIP-7702 envelope (the only on-chain artifact this flow emits)
+    // is built inside `write_all_identity_files`; nothing else needs
+    // to sign with these keys here.
     let keys = keygen::generate(3)?;
-
-    // Two delegations: A → B, B → C.
-    let abi = load_abi()?;
-    let opts = BatchOpts {
-        gas_limit: Defaults::GAS_LIMIT.to_string(),
-        max_fee_per_gas: Defaults::MAX_FEE_PER_GAS.to_string(),
-        max_priority_fee_per_gas: Defaults::MAX_PRIORITY_FEE_PER_GAS.to_string(),
-    };
-
-    let mut delegations: Vec<BatchEntryOut> = Vec::with_capacity(keys.len() - 1);
-    for i in 0..(keys.len() - 1) {
-        let item = Item {
-            function_to_call: "createDelegationEvent".to_string(),
-            nonce: Some(0),
-            chain_id: Some(Defaults::CHAIN_ID),
-            contract_address: Defaults::CONTRACT_ADDRESS.to_string(),
-
-            type_a_privkey_x: Some(keys[i].privateKeyHex.clone()),
-            type_a_privkey_y: Some(keys[i + 1].privateKeyHex.clone()),
-            type_a_pubkey_y: Some("".to_string()),
-            type_a_uint_x: None,
-            type_a_uint_y: None,
-            type_a_boolean: Some("false".to_string()),
-
-            type_b_privkey_x: None,
-            type_b_privkey_y: None,
-            type_b_pubkey_y: None,
-            type_b_uint_x: None,
-            type_b_uint_y: None,
-            type_c_privkey_x: None,
-
-            amount_wei: None,
-            amount_eth: None,
-            ..Default::default()
-        };
-        delegations.push(process_item(&abi, &opts, &item).await?);
-    }
 
     let key_dir = format!("{}/generated_private_keys", tx_dir_str);
     let draft = DraftIdentity {
         identity_name: trimmed.to_string(),
         key_records: keys,
-        delegations,
         use_same_password: true,
         delegation_single_batch_file: true,
         argon_t_cost: 10,

@@ -310,16 +310,23 @@ async fn finish_sponsor_bundle_from_calldata(
     )?;
 
     let clear_auth = if include_clear_auth {
+        // ONE expression for the nonce that is both signed over and
+        // published — `saturating_add` in one place and `+ 1` in the
+        // other could diverge at u64::MAX in a release build (overflow
+        // checks off): signed MAX, published 0.
+        let clear_nonce = pending_account_nonce
+            .checked_add(1)
+            .ok_or_else(|| anyhow!("pending account nonce overflows u64"))?;
         let (r, s, yp) = sign_eip7702_authorization(
             user_wallet,
             cfg.chain_id,
             "0x0000000000000000000000000000000000000000".parse()?,
-            pending_account_nonce.saturating_add(1),
+            clear_nonce,
         )?;
         Some(json!({
             "chainId": cfg.chain_id,
             "address": "0x0000000000000000000000000000000000000000",
-            "nonce": pending_account_nonce + 1,
+            "nonce": clear_nonce,
             "r": r,
             "s": s,
             "yParity": yp
@@ -1329,31 +1336,35 @@ async fn build_identity_creation_envelope(
     for i in 0..(n - 1) {
         let delegator = &draft.key_records[i];
         let delegatee = &draft.key_records[i + 1];
-        let input = json!({
-            "_comment": format!(
-                "Auto-generated delegation leg {} for sponsored EIP-7702 bundle (delegator = chain key {}).",
-                i, i
-            ),
-            "network": network,
-            "userPrivateKey": delegator.privateKeyHex,
-            "deadlineUnix": deadline,
-            "includeClearAuth": true,
-            "operation": {
-                "kind": "delegation",
-                "params": {
-                    "delegatee": {
-                        "pubkey": delegatee.publicKeyUncompressed0x04,
-                        "privateKey": delegatee.privateKeyHex
-                    },
-                    "doesRevocationRequireDelegateeSignature": false
-                }
-            },
-            "offline": {
-                "pendingAccountNonce": pending_account_nonce,
-                "delegateIntentNonce": delegate_intent_nonce.to_string()
-            }
-        });
         if emit_inputs {
+            // Debug-only output. Built inside the gate so the release
+            // path never clones the private keys into a non-zeroizing
+            // `serde_json::Value` — those heap strings would be freed
+            // unwiped.
+            let input = json!({
+                "_comment": format!(
+                    "Auto-generated delegation leg {} for sponsored EIP-7702 bundle (delegator = chain key {}).",
+                    i, i
+                ),
+                "network": network,
+                "userPrivateKey": delegator.privateKeyHex,
+                "deadlineUnix": deadline,
+                "includeClearAuth": true,
+                "operation": {
+                    "kind": "delegation",
+                    "params": {
+                        "delegatee": {
+                            "pubkey": delegatee.publicKeyUncompressed0x04,
+                            "privateKey": delegatee.privateKeyHex
+                        },
+                        "doesRevocationRequireDelegateeSignature": false
+                    }
+                },
+                "offline": {
+                    "pendingAccountNonce": pending_account_nonce,
+                    "delegateIntentNonce": delegate_intent_nonce.to_string()
+                }
+            });
             let sponsor_dir = sponsor_dir
                 .as_ref()
                 .ok_or_else(|| anyhow!("internal: missing sponsor input directory"))?;
@@ -1427,6 +1438,21 @@ pub async fn build_sponsored_identity_creation_envelope(draft: &DraftIdentity) -
 pub async fn generate_sponsored_bundle_artifacts(draft: &DraftIdentity) -> Result<String> {
     let tx_dir = Path::new(&draft.tx_out_dir);
     let build = build_identity_creation_envelope(draft, Some(tx_dir)).await?;
+    // Fail CLOSED on any leg error, like the in-memory sibling
+    // `build_sponsored_identity_creation_envelope` above. Writing the
+    // partial envelope instead (as this path once did) produced a
+    // self-consistent file with fewer steps than the intended chain —
+    // it verified clean, the caller discarded the summary carrying the
+    // error text, and the user could pay a sponsor to put a TRUNCATED
+    // identity chain on-chain with no warning shown.
+    if !build.errors.is_empty() {
+        anyhow::bail!(
+            "identity-creation envelope incomplete — {} of {} delegation leg(s) failed:\n{}",
+            build.errors.len(),
+            draft.key_records.len().saturating_sub(1),
+            build.errors.join("\n")
+        );
+    }
     let authorization_path = crate::core::util::unique_path(&tx_dir.join(
         crate::core::identity_artifacts::identity_creation_unpaid_filename(
             &draft.identity_name,
@@ -1447,7 +1473,6 @@ pub async fn generate_sponsored_bundle_artifacts(draft: &DraftIdentity) -> Resul
         &build.network,
         build.input_paths,
         build.per_leg_bundle_paths,
-        build.errors,
     )
 }
 
@@ -1460,7 +1485,6 @@ fn finish_outputs_and_summary(
     network: &str,
     input_paths: Vec<PathBuf>,
     per_leg_bundle_paths: Vec<PathBuf>,
-    errors: Vec<String>,
 ) -> Result<String> {
     let emit_per_leg = Defaults::SPONSOR_EMIT_PER_LEG_FILES;
     let _ = draft;
@@ -1506,13 +1530,6 @@ Outputs:
             "  • Per-leg bundle output dir: {}\n",
             per_leg_dir.display()
         ));
-    }
-    if !errors.is_empty() {
-        summary.push('\n');
-        for e in &errors {
-            summary.push_str(e);
-            summary.push('\n');
-        }
     }
     Ok(summary)
 }

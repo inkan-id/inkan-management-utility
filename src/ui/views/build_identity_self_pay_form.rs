@@ -46,7 +46,7 @@ pub struct State {
 #[derive(Clone)]
 pub struct PayerKeyLoaded {
     pub source_filename: String,
-    pub privkey_hex: String,
+    pub privkey_hex: zeroize::Zeroizing<String>,
     pub address: String,
 }
 

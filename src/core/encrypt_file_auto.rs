@@ -8,7 +8,7 @@ use rand_chacha::ChaCha20Rng;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::core::harden::LockedPages;
 use crate::core::secure_write::write_secret_atomic;
@@ -56,7 +56,9 @@ pub fn encrypt_file_auto(
         );
     }
 
-    let mut plaintext = Vec::new();
+    // `Zeroizing` so the plaintext is wiped even when
+    // `encrypt_modern_bytes` errors out (the `?` below).
+    let mut plaintext = Zeroizing::new(Vec::new());
     File::open(input_path)
         .with_context(|| format!("opening {}", input_path.display()))?
         .read_to_end(&mut plaintext)
@@ -68,7 +70,6 @@ pub fn encrypt_file_auto(
     let out_name = derive_output_name(input_path);
     let final_path =
         encrypt_modern_bytes(&plaintext, password_utf8, output_dir, &out_name, argon_t_cost)?;
-    plaintext.zeroize();
 
     Ok((
         "Argon2id + XChaCha20-Poly1305".to_string(),
@@ -119,11 +120,13 @@ fn encrypt_modern_bytes(
     )
     .expect("argon2 ctor");
 
-    let mut key = [0u8; 32];
+    // `Zeroizing` so the derived AEAD key is wiped on every exit path,
+    // including the encrypt/write `?` early returns below.
+    let mut key = Zeroizing::new([0u8; 32]);
     argon
-        .hash_password_into(password_utf8, &salt, &mut key)
+        .hash_password_into(password_utf8, &salt, &mut key[..])
         .map_err(|e| anyhow::anyhow!("Argon2 key derivation failed: {e}"))?;
-    let _key_lock = crate::core::harden::LockedPages::lock(&key);
+    let _key_lock = crate::core::harden::LockedPages::lock(&key[..]);
 
     let mut header = Vec::new();
     let mut noise = [0u8; 8];
@@ -139,7 +142,7 @@ fn encrypt_modern_bytes(
     header.push(nonce.len() as u8);
     header.extend_from_slice(&nonce);
 
-    let cipher = XChaCha20Poly1305::new((&key).into());
+    let cipher = XChaCha20Poly1305::new((&*key).into());
     let ciphertext = cipher
         .encrypt(
             (&nonce).into(),
@@ -159,7 +162,8 @@ fn encrypt_modern_bytes(
     let final_path = write_secret_atomic(&target, &blob)
         .with_context(|| format!("writing {}", target.display()))?;
 
-    key.zeroize();
+    // `key` is `Zeroizing` (wiped on all paths). The salt is public
+    // (written into the header); wiping it is harmless.
     salt.zeroize();
     password_utf8.zeroize();
     Ok(final_path)

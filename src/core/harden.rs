@@ -22,9 +22,8 @@
 //! - It does not encrypt swap or paged-out memory.
 //! - It does not protect against a keylogger watching the user's keystrokes.
 //!
-//! The companion measure (terminal restoration on panic) lives in
-//! `src/app.rs::install_panic_hook` so it is colocated with the
-//! ratatui/crossterm setup.
+//! The companion measure (a panic hook that lets stack unwinding run
+//! every `ZeroizeOnDrop`) lives in `src/main.rs::install_panic_hook`.
 
 /// Install all available hardening on this OS. Best-effort: per-call
 /// failures are silent (no stderr, no in-app warning) — the disclaimer

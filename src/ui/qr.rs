@@ -8,11 +8,18 @@
 //! fragment length is adjustable in the popup (lower = sparser, easier-to-scan
 //! codes, more frames). Display-only — nothing is written to disk here.
 //!
-//! Two sensitivities:
-//!   - [`QrKind::Transaction`] — instruction / payment JSON (no secret); the
-//!     popup opens directly.
-//!   - [`QrKind::SigningKey`] — an UNENCRYPTED private key; gated behind an
-//!     explicit warning + confirm before the QR is shown.
+//! Two modes, selected by [`QrKind`]:
+//!   - [`QrKind::Transaction`] — instruction / payment JSON (no secret).
+//!     Encrypt-or-not gate → optional transit password → gzip → BC-UR
+//!     animated QR for the Inkan QR reader. (The flow described above.)
+//!   - [`QrKind::SigningKey`] — a private key from a plaintext
+//!     hot-signer file. MANDATORY passphrase → NIP-49 (`ncryptsec`)
+//!     → one static QR that Amber scans directly (its key field
+//!     accepts an ncryptsec from a QR and prompts for the password);
+//!     the Inkan QR reader can also decrypt it and regenerate the
+//!     full key file. The key itself — not the file — is what is
+//!     transmitted, so the QR never carries plaintext key material
+//!     and there is no unencrypted option for keys.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -21,6 +28,9 @@ use flate2::{write::GzEncoder, Compression};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use crate::core::key_utils::npub_from_privkey32;
+use crate::core::nip49;
+use crate::core::read_key_file::privkey32_from_hot_signer_bytes;
 use crate::ui::components;
 
 /// 4-module quiet zone around the QR (the standard minimum).
@@ -47,10 +57,11 @@ const DISPLAY_PX: f32 = 340.0;
 /// carries far fewer frames for compressible files (JSON). Lossless — the
 /// reader reproduces the exact original bytes, and the SHA-256 shown in the
 /// popup is of those originals (not the gzip).
-fn gzip(data: &[u8]) -> Vec<u8> {
+fn gzip(data: &[u8]) -> Result<Vec<u8>, String> {
     let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-    let _ = enc.write_all(data);
-    enc.finish().unwrap_or_default()
+    enc.write_all(data)
+        .map_err(|e| format!("compress failed: {e}"))?;
+    enc.finish().map_err(|e| format!("compress failed: {e}"))
 }
 
 // ── Opt-in transit encryption ──────────────────────────────────────
@@ -112,14 +123,12 @@ fn encrypt_transit(plaintext: &[u8], password: &str) -> Result<Vec<u8>, String> 
     Ok(out)
 }
 
-/// Sensitivity of the payload. Both kinds now go through the same flow (the
-/// encrypt-or-not gate, then optionally a password, then the QR); the variant
-/// is kept at call sites to document what is being transferred.
+/// What the QR transmits — see the module docs for the two flows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum QrKind {
-    /// Transaction / instruction JSON. No secret.
+    /// Transaction / instruction JSON (no secret): BC-UR file transfer.
     Transaction,
-    /// Unencrypted signing key.
+    /// A signing key: NIP-49 `ncryptsec` for Amber / the Inkan reader.
     SigningKey,
 }
 
@@ -144,7 +153,8 @@ pub struct QrModalState {
     file_label: String,
     /// Which step of the flow is on screen.
     phase: QrPhase,
-    /// Gate checkbox: encrypt the transfer with a password (default off).
+    /// Gate checkbox: encrypt the transfer with a password. Defaults
+    /// on for `QrKind::SigningKey`, off for `QrKind::Transaction`.
     encrypt_choice: bool,
     /// Double-entry password fields (Password phase). Zeroized on drop.
     pw1: Zeroizing<String>,
@@ -154,9 +164,16 @@ pub struct QrModalState {
     /// The confirmed transit password; empty means plaintext transfer. When
     /// non-empty the payload is encrypted before encoding. Zeroized on drop.
     transit_password: Zeroizing<String>,
-    /// gzip of the file bytes — the data actually UR-encoded into the QR.
-    /// Zeroized on drop (gzip of a key is as sensitive as the key).
+    /// gzip of the file bytes — the data actually UR-encoded into the QR
+    /// (Transaction mode only). Zeroized on drop.
     compressed: Option<Zeroizing<Vec<u8>>>,
+    /// True for QrKind::SigningKey — selects the ncryptsec flow.
+    is_key: bool,
+    /// SigningKey mode: the parsed 32-byte private key, wiped on drop.
+    key_bytes: Option<Zeroizing<[u8; 32]>>,
+    /// SigningKey mode: the key's npub, shown so the operator can match
+    /// it against what Amber displays after import.
+    npub: String,
     /// SHA-256 of the ORIGINAL file bytes (hex), shown so it can be compared
     /// against the hash the reader displays after decoding. Empty on read error.
     sha256_hex: String,
@@ -182,9 +199,7 @@ impl QrModalState {
     /// error surfaces in the popup; the QR textures are built lazily on the
     /// first draw (they need the egui context).
     pub fn open(path: &std::path::Path, kind: QrKind) -> Self {
-        // The encrypt-or-not gate + flow are identical for both kinds, so
-        // `kind` no longer branches anything; kept for call-site clarity.
-        let _ = kind;
+        let is_key = matches!(kind, QrKind::SigningKey);
         let file_label = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -202,12 +217,65 @@ impl QrModalState {
                 hex::encode(h.finalize())
             })
             .unwrap_or_default();
-        // Compress once; re-fragmenting on "Retry" reuses this. `raw` (the
-        // plaintext key, for SigningKey) is dropped/zeroized at end of scope.
-        let compressed = raw.as_ref().map(|b| Zeroizing::new(gzip(b.as_slice())));
+        let mut error = error;
+
+        // SigningKey mode: parse the 32-byte key out of the hot-signer
+        // file bytes NOW (they are already in the Zeroizing `raw`
+        // buffer) and go straight to the mandatory-passphrase step.
+        // Fails closed: anything that is not a parseable plaintext key
+        // file shows an error instead of a QR.
+        let mut key_bytes = None;
+        let mut npub = String::new();
+        if is_key {
+            if let Some(bytes) = raw.as_ref() {
+                match privkey32_from_hot_signer_bytes(bytes) {
+                    Ok(k) => {
+                        match npub_from_privkey32(&k) {
+                            Ok(n) => npub = n,
+                            Err(e) => error = Some(format!("Invalid signing key: {e:#}")),
+                        }
+                        key_bytes = Some(k);
+                    }
+                    Err(e) => {
+                        error = Some(format!(
+                            "This file could not be read as a plaintext Inkan key file: {e:#}"
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Transaction mode: compress once; re-fragmenting on "Update QR"
+        // reuses this. `raw` is dropped/zeroized at end of scope.
+        let compressed = if is_key {
+            None
+        } else {
+            raw.as_ref().and_then(|b| match gzip(b.as_slice()) {
+                Ok(gz) => Some(Zeroizing::new(gz)),
+                Err(e) => {
+                    // Surface instead of silently encoding an empty payload.
+                    error = Some(e);
+                    None
+                }
+            })
+        };
+
+        // Keys skip the encrypt-or-not gate: NIP-49 is always encrypted,
+        // so the first thing the user sees is the passphrase step. A key
+        // that failed to parse jumps straight to the (error-showing)
+        // display phase.
+        let phase = if !is_key {
+            QrPhase::Configure
+        } else if error.is_none() && key_bytes.is_some() {
+            QrPhase::Password
+        } else {
+            QrPhase::Display
+        };
+        let loaded = is_key && error.is_some();
+
         Self {
             file_label,
-            phase: QrPhase::Configure,
+            phase,
             encrypt_choice: false,
             pw1: Zeroizing::new(String::new()),
             pw1_visible: false,
@@ -223,9 +291,12 @@ impl QrModalState {
             fullscreen: false,
             error,
             frames: Vec::new(),
-            loaded: false,
+            loaded,
             frame_idx: 0,
             last_advance: None,
+            is_key,
+            key_bytes,
+            npub,
         }
     }
 }
@@ -361,13 +432,24 @@ pub fn draw(slot: &mut Option<QrModalState>, ctx: &egui::Context) {
         let mut v1 = st.pw1_visible;
         let mut v2 = st.pw2_visible;
         components::dark_modal_scroll(ctx, "qr_password", |ui| {
-            components::header(ui, "Encrypt the transfer with a password");
-            components::paragraph(
-                ui,
-                "Use a one-off password. You'll later type it on an online device \
-                 that may not be secure, so do not re-use any key-encryption \
-                 password you created earlier.",
-            );
+            if st.is_key {
+                components::header(ui, "Set a transfer password");
+                components::paragraph(
+                    ui,
+                    "The QR code will show your private key encrypted with this \
+                     password (NIP-49 / ncryptsec). You will type this password on \
+                     the receiving device, so use a one-off password. Never re-use \
+                     a key-encryption password you created earlier.",
+                );
+            } else {
+                components::header(ui, "Encrypt the transfer with a password");
+                components::paragraph(
+                    ui,
+                    "Use a one-off password. You'll later type it on an online device \
+                     that may not be secure, so do not re-use any key-encryption \
+                     password you created earlier.",
+                );
+            }
             if let Some(err) = &st.error {
                 components::error_banner(ui, err);
             }
@@ -379,7 +461,7 @@ pub fn draw(slot: &mut Option<QrModalState>, ctx: &egui::Context) {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if components::monospace_button(ui, "Back") {
+                if components::monospace_button(ui, if st.is_key { "Cancel" } else { "Back" }) {
                     back = true;
                 }
                 if components::monospace_button(ui, "Encrypt and show QR") {
@@ -392,6 +474,12 @@ pub fn draw(slot: &mut Option<QrModalState>, ctx: &egui::Context) {
         st.pw1_visible = v1;
         st.pw2_visible = v2;
         if back {
+            if st.is_key {
+                // No phase behind the passphrase step in key mode —
+                // cancel the whole popup (Zeroizing state wipes on drop).
+                *slot = None;
+                return;
+            }
             st.error = None;
             st.phase = QrPhase::Configure;
         } else if confirm {
@@ -411,26 +499,67 @@ pub fn draw(slot: &mut Option<QrModalState>, ctx: &egui::Context) {
         return;
     }
 
-    // Build textures on the first confirmed draw (and after each rebuild). The
-    // payload is the gzipped file, optionally wrapped in a transit-encryption
-    // container when the user opted into a transit password.
+    // Build textures on the first confirmed draw (and after each rebuild).
+    // Key mode: NIP-49-encrypt the key under the passphrase and render the
+    // ncryptsec string as ONE static QR (fresh salt/nonce each rebuild).
+    // Transaction mode: the gzipped file, optionally wrapped in a
+    // transit-encryption container.
     if !st.loaded {
-        match transit_payload(st) {
-            Some(Ok(payload)) => match build_frames(ctx, &payload, st.fragment_len) {
-                Ok(f) => {
-                    st.frames = f;
-                    st.error = None;
+        if st.is_key {
+            match &st.key_bytes {
+                Some(key) => {
+                    match nip49::encrypt(
+                        key,
+                        st.transit_password.as_str(),
+                        nip49::DEFAULT_LOG_N,
+                        nip49::KEY_SECURITY_HANDLED_INSECURELY,
+                    ) {
+                        // Lowercase bech32 (byte-mode QR): maximum scanner
+                        // compatibility; still a single small static code.
+                        Ok(ncryptsec) => match qr_image(&ncryptsec) {
+                            Ok(img) => {
+                                st.frames = vec![ctx.load_texture(
+                                    "qr_key_frame",
+                                    img,
+                                    egui::TextureOptions::NEAREST,
+                                )];
+                                st.error = None;
+                            }
+                            Err(e) => {
+                                st.frames.clear();
+                                st.error = Some(e);
+                            }
+                        },
+                        Err(e) => {
+                            st.frames.clear();
+                            st.error = Some(format!("Key encryption failed: {e:#}"));
+                        }
+                    }
                 }
-                Err(e) => {
+                None => {
+                    // open() already set an error explaining the parse
+                    // failure; nothing to render.
+                    st.frames.clear();
+                }
+            }
+        } else {
+            match transit_payload(st) {
+                Some(Ok(payload)) => match build_frames(ctx, &payload, st.fragment_len) {
+                    Ok(f) => {
+                        st.frames = f;
+                        st.error = None;
+                    }
+                    Err(e) => {
+                        st.frames.clear();
+                        st.error = Some(e);
+                    }
+                },
+                Some(Err(e)) => {
                     st.frames.clear();
                     st.error = Some(e);
                 }
-            },
-            Some(Err(e)) => {
-                st.frames.clear();
-                st.error = Some(e);
+                None => {}
             }
-            None => {}
         }
         st.loaded = true;
         st.frame_idx = 0;
@@ -523,55 +652,69 @@ pub fn draw(slot: &mut Option<QrModalState>, ctx: &egui::Context) {
                 egui::vec2(DISPLAY_PX, DISPLAY_PX),
             )));
             ui.add_space(8.0);
-            if frame_count > 1 {
+            if st.is_key {
                 components::paragraph(
                     ui,
-                    &format!(
-                        "Animated QR — frame {}/{}. Keep your reader pointed at it \
-                         until it completes; it loops automatically.",
-                        st.frame_idx + 1,
-                        frame_count
-                    ),
+                    "Encrypted private key (NIP-49 / ncryptsec). The receiving \
+                     app will ask for the password you just set.",
                 );
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("Key npub:").strong());
+                ui.label(egui::RichText::new(&st.npub).monospace().size(11.0));
             } else {
-                components::paragraph(ui, "Scan with a UR-capable reader.");
+                if frame_count > 1 {
+                    components::paragraph(
+                        ui,
+                        &format!(
+                            "Animated QR — frame {}/{}. Keep your reader pointed at it \
+                             until it completes; it loops automatically.",
+                            st.frame_idx + 1,
+                            frame_count
+                        ),
+                    );
+                } else {
+                    components::paragraph(ui, "Scan with a UR-capable reader.");
+                }
+                if encrypted_now {
+                    ui.label(
+                        egui::RichText::new(
+                            "Encrypted for transit — the reader will ask for the password.",
+                        )
+                        .size(12.0),
+                    );
+                }
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("SHA-256 of this file:").strong());
+                ui.label(egui::RichText::new(&st.sha256_hex).monospace().size(11.0));
             }
-            if encrypted_now {
-                ui.label(
-                    egui::RichText::new(
-                        "Encrypted for transit — the reader will ask for the password.",
-                    )
-                    .size(12.0),
-                );
-            }
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new("SHA-256 of this file:").strong());
-            ui.label(egui::RichText::new(&st.sha256_hex).monospace().size(11.0));
         }
 
-        // Tuning controls — always shown, so they're reachable even when a
-        // too-dense fragment failed to encode. Lower the fragment length for
-        // sparser codes; raise the frame interval to show each code longer.
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("Fragment length:");
-            ui.add(components::dark_text_input(&mut frag_buf).desired_width(52.0));
-            ui.add_space(12.0);
-            ui.label("Frame ms:");
-            ui.add(components::dark_text_input(&mut interval_buf).desired_width(52.0));
-            if components::monospace_button(ui, "Update QR") {
-                update = true;
-            }
-        });
-        ui.label(
-            egui::RichText::new(format!(
-                "Fragment {MIN_FRAGMENT_LEN}–{MAX_FRAGMENT_LEN} (lower = sparser, more frames); \
-                 frame {MIN_FRAME_INTERVAL_MS}–{MAX_FRAME_INTERVAL_MS} ms (higher = each code \
-                 shown longer). Use if it won't scan."
-            ))
-            .size(11.0)
-            .weak(),
-        );
+        // Tuning controls — Transaction mode only (a key QR is a single
+        // static code with nothing to fragment). Always shown there, so
+        // they're reachable even when a too-dense fragment failed to
+        // encode.
+        if !st.is_key {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("Fragment length:");
+                ui.add(components::dark_text_input(&mut frag_buf).desired_width(52.0));
+                ui.add_space(12.0);
+                ui.label("Frame ms:");
+                ui.add(components::dark_text_input(&mut interval_buf).desired_width(52.0));
+                if components::monospace_button(ui, "Update QR") {
+                    update = true;
+                }
+            });
+            ui.label(
+                egui::RichText::new(format!(
+                    "Fragment {MIN_FRAGMENT_LEN}–{MAX_FRAGMENT_LEN} (lower = sparser, more frames); \
+                     frame {MIN_FRAME_INTERVAL_MS}–{MAX_FRAME_INTERVAL_MS} ms (higher = each code \
+                     shown longer). Use if it won't scan."
+                ))
+                .size(11.0)
+                .weak(),
+            );
+        }
 
         ui.add_space(12.0);
         ui.horizontal(|ui| {
@@ -639,6 +782,21 @@ mod tests {
     }
 
     #[test]
+    fn ncryptsec_fits_a_single_static_qr() {
+        let key = [0x42u8; 32];
+        let enc = crate::core::nip49::encrypt(
+            &key,
+            "pw",
+            crate::core::nip49::DEFAULT_LOG_N,
+            crate::core::nip49::KEY_SECURITY_HANDLED_INSECURELY,
+        )
+        .unwrap();
+        // The whole point of the key flow: one static, renderable QR.
+        let img = qr_image(&enc).expect("ncryptsec must fit one QR");
+        assert!(img.size[0] > 0);
+    }
+
+    #[test]
     fn small_payload_is_single_frame() {
         let parts = ur_parts(&small_payload(), DEFAULT_FRAGMENT_LEN).unwrap();
         assert_eq!(parts.len(), 1, "small payload should be one QR frame");
@@ -665,7 +823,7 @@ mod tests {
         // The full transparent path: gzip -> UR -> decode -> gunzip == original
         // (what the utility encodes and the reader reconstructs).
         let original = large_payload();
-        let compressed = gzip(&original);
+        let compressed = gzip(&original).unwrap();
         assert!(compressed.len() < original.len(), "gzip should shrink JSON-like data");
 
         let parts = ur_parts(&compressed, DEFAULT_FRAGMENT_LEN).unwrap();
@@ -733,7 +891,7 @@ mod tests {
         // The real encrypted QR path end to end: gzip -> encrypt -> UR ->
         // decode -> decrypt -> gunzip == original.
         let original = large_payload();
-        let ct = encrypt_transit(&gzip(&original), "pw").unwrap();
+        let ct = encrypt_transit(&gzip(&original).unwrap(), "pw").unwrap();
         let parts = ur_parts(&ct, DEFAULT_FRAGMENT_LEN).unwrap();
         let decoded = ur_decode(&parts);
         assert_eq!(decoded, ct, "UR reproduces the container bytes");
@@ -753,7 +911,7 @@ mod tests {
     fn emit_transit_vector_for_js() {
         let pw = "transit-test-password";
         let original = b"INKAN transit interop vector \x01\x02\x03 \xf0\x9f\x94\x91".to_vec();
-        let ct = encrypt_transit(&gzip(&original), pw).unwrap();
+        let ct = encrypt_transit(&gzip(&original).unwrap(), pw).unwrap();
         println!("TRANSIT_VECTOR_PW={pw}");
         println!("TRANSIT_VECTOR_ORIG={}", hex::encode(&original));
         println!("TRANSIT_VECTOR_CONTAINER={}", hex::encode(&ct));

@@ -120,6 +120,18 @@ pub fn normalize_0x_lower(s: &str) -> String {
     format!("0x{}", no0x.to_ascii_lowercase())
 }
 
+/// NIP-19 npub for a 32-byte private key — shown next to the key QR so
+/// the operator can match it against what Amber displays after import.
+pub fn npub_from_privkey32(sk: &[u8; 32]) -> Result<String> {
+    let signing = SigningKey::from_slice(sk)
+        .map_err(|_| anyhow!("Invalid secp256k1 secret key (out of range or zero)"))?;
+    let compressed = signing.verifying_key().to_encoded_point(true);
+    let x: [u8; 32] = compressed.as_bytes()[1..33]
+        .try_into()
+        .expect("compressed point is 33 bytes");
+    Ok(crate::core::crypto::nostr_utils::npub_from_xonly32(&x))
+}
+
 /// Ethereum address (0x-prefixed) for a parsed private key, for UI labels.
 pub fn eth_address_string_from_priv_input(input: &str) -> Result<String> {
     let mut sk_bytes = privkey_bytes_from_input(input)?;

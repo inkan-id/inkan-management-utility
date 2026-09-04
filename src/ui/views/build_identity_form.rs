@@ -10,17 +10,14 @@
 //! On Continue:
 //!   1. Validate inputs.
 //!   2. Generate `chain_length` fresh keypairs.
-//!   3. Build `chain_length - 1` in-memory delegations (A→B, B→C, …).
-//!   4. Construct a `DraftIdentity` (with empty output-dir strings —
-//!      the dirs are picked at the end-of-flow folder picker).
-//!   5. Push `BuildIdentityPasswords` with the draft.
+//!   3. Construct a `DraftIdentity` (with empty output-dir strings —
+//!      the dirs are picked at the end-of-flow folder picker). The
+//!      sponsored delegation envelope itself is built later by the
+//!      identity writer.
+//!   4. Push `BuildIdentityPasswords` with the draft.
 
-use crate::core::abi::load_abi;
-use crate::core::defaults::Defaults;
 use crate::core::identity_artifacts::{sanitize_filename, validate_user_filename, DraftIdentity};
 use crate::core::keygen;
-use crate::core::process::{process_item, BatchOpts};
-use crate::core::types::{BatchEntryOut, Item};
 use crate::ui::components;
 use crate::ui::theme;
 use crate::ui::views::{build_identity_passwords, Transition, View};
@@ -143,48 +140,9 @@ fn validate_and_generate(state: &State) -> Result<DraftIdentity, String> {
     let keys = keygen::generate(chain_length as u32)
         .map_err(|e| format!("Could not generate keys: {e:#}"))?;
 
-    let abi = load_abi().map_err(|e| format!("Could not load ABI: {e:#}"))?;
-    let opts = BatchOpts {
-        gas_limit: Defaults::GAS_LIMIT.to_string(),
-        max_fee_per_gas: Defaults::MAX_FEE_PER_GAS.to_string(),
-        max_priority_fee_per_gas: Defaults::MAX_PRIORITY_FEE_PER_GAS.to_string(),
-    };
-
-    let mut delegations: Vec<BatchEntryOut> = Vec::with_capacity(keys.len() - 1);
-    for i in 0..(keys.len() - 1) {
-        let item = Item {
-            function_to_call: "createDelegationEvent".to_string(),
-            nonce: Some(0),
-            chain_id: Some(Defaults::CHAIN_ID),
-            contract_address: Defaults::CONTRACT_ADDRESS.to_string(),
-
-            type_a_privkey_x: Some(keys[i].privateKeyHex.clone()),
-            type_a_privkey_y: Some(keys[i + 1].privateKeyHex.clone()),
-            type_a_pubkey_y: Some("".to_string()),
-            type_a_uint_x: None,
-            type_a_uint_y: None,
-            type_a_boolean: Some("false".to_string()),
-
-            type_b_privkey_x: None,
-            type_b_privkey_y: None,
-            type_b_pubkey_y: None,
-            type_b_uint_x: None,
-            type_b_uint_y: None,
-            type_c_privkey_x: None,
-
-            amount_wei: None,
-            amount_eth: None,
-            ..Default::default()
-        };
-        let entry = pollster::block_on(process_item(&abi, &opts, &item))
-            .map_err(|e| format!("Could not build delegation {i}→{}: {e:#}", i + 1))?;
-        delegations.push(entry);
-    }
-
     Ok(DraftIdentity {
         identity_name: trimmed_name.to_string(),
         key_records: keys,
-        delegations,
         use_same_password: state.use_same_password,
         delegation_single_batch_file: true,
         argon_t_cost: t_cost,

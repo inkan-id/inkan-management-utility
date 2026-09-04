@@ -52,7 +52,7 @@ pub struct State {
 #[derive(Clone)]
 pub struct KeyLoaded {
     pub source_filename: String,
-    pub privkey_hex: String,
+    pub privkey_hex: zeroize::Zeroizing<String>,
     pub address: String,
 }
 

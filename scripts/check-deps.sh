@@ -24,7 +24,12 @@ if [ ! -f "$LOCK" ]; then
 fi
 
 # Layer 1 — Cargo.lock-level forbidden crates (must be ABSENT entirely).
-FORBIDDEN="reqwest hyper h2 h3 rustls native-tls tokio-tungstenite tonic trust-dns hickory axum warp actix rocket surf isahc ureq ethers-providers clap rfd"
+# `mio` and `socket2` are the load-bearing tripwire: essentially every
+# Rust userspace socket stack bottoms out in one of them, so a renamed
+# fork or an obscure HTTP client still trips this even if its own name
+# is not listed. (`polling`, used by the Wayland event loop via
+# calloop, is NOT a socket stack and is deliberately not listed.)
+FORBIDDEN="reqwest hyper h2 h3 rustls native-tls tokio-tungstenite tungstenite tonic trust-dns-resolver trust-dns-proto hickory-resolver hickory-proto axum warp actix-web rocket surf isahc ureq attohttpc minreq curl curl-sys quinn mio socket2 ethers-providers clap rfd"
 
 FOUND=""
 for crate in $FORBIDDEN; do
@@ -69,18 +74,19 @@ if [ -d "$SRC_DIR" ]; then
     do
         # Match the pattern, then drop hits that look like doc comments
         # (`//…` or `*…` inside block comments).
+        GREP_TMP=$(mktemp)
         if grep -rEn -- "$pat" "$SRC_DIR" 2>/dev/null \
                 | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*)' \
-                > /tmp/check-deps-grep.$$ 2>/dev/null
+                > "$GREP_TMP" 2>/dev/null
         then
-            if [ -s /tmp/check-deps-grep.$$ ]; then
+            if [ -s "$GREP_TMP" ]; then
                 BAD_FOUND="$BAD_FOUND
 
 $pat:
-$(cat /tmp/check-deps-grep.$$)"
+$(cat "$GREP_TMP")"
             fi
         fi
-        rm -f /tmp/check-deps-grep.$$
+        rm -f "$GREP_TMP"
     done
 
     if [ -n "$BAD_FOUND" ]; then

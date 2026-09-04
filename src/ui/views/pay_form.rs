@@ -2,10 +2,10 @@
 //! Pay-for-On-Chain-Deployment flow.
 //!
 //! Inputs:
-//!   - Payer key file: zip-aware `pick_with_zip_descent`. First tries
-//!     loading with an empty password (so plaintext signer files load
-//!     straight through). On failure, pops a small password modal —
-//!     same pattern as Quick KPR.
+//!   - Payer key file: loaded via the in-app zip-aware file picker.
+//!     First tries loading with an empty password (so plaintext signer
+//!     files load straight through). On failure, pops a small password
+//!     modal — same pattern as Quick KPR.
 //!   - Starting nonce (text)
 //!   - Gas limit per tx, max fee per gas, max priority fee per gas —
 //!     pre-filled with `core::defaults::Defaults` constants.
@@ -72,7 +72,7 @@ pub struct State {
 #[derive(Clone)]
 pub struct PayerKeyLoaded {
     pub source_filename: String,
-    pub privkey_hex: String,
+    pub privkey_hex: zeroize::Zeroizing<String>,
     pub address: String,
 }
 
