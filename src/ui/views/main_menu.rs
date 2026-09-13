@@ -1,4 +1,4 @@
-//! Advanced Options menu — reached from Welcome. Hosts Pay for
+//! Advanced options menu — reached from Welcome. Hosts Pay for
 //! On-Chain Deployment, Build Custom Transactions, and the Toolbox.
 
 use crate::ui::components;
@@ -15,11 +15,11 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Advanced Options");
+        components::header(ui, "Advanced options");
 
         if components::monospace_button_focus(
             ui,
-            "Pay for On-Chain Deployment",
+            "Pay for on-chain deployment",
             request_focus,
         ) {
             transition = Transition::Push(View::PayPicker(pay_picker::State::default()));

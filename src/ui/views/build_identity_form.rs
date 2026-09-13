@@ -1,4 +1,4 @@
-//! Build Inkan Identity — first screen of the customizable identity
+//! Build Inkan identity — first screen of the customizable identity
 //! creation flow.
 //!
 //! Form inputs:
@@ -50,7 +50,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Build Inkan Identity");
+        components::header(ui, "Build Inkan identity");
         components::paragraph(
             ui,
             "Create a new identity by generating (i) a set of key pairs and \

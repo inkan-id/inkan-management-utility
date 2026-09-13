@@ -1,4 +1,4 @@
-//! Second of two screens in the Decrypt File flow: enter the
+//! Second of two screens in the Decrypt file flow: enter the
 //! password. Input file path was set on the picker screen.
 
 use std::path::PathBuf;
@@ -54,7 +54,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Decrypt File");
+        components::header(ui, "Decrypt file");
         components::paragraph(ui, "Enter the password for:");
         ui.indent("decrypt_form_loaded", |ui| {
             components::filename_label(ui, &state.input_path);
@@ -78,7 +78,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         ui.add_space(theme::PARAGRAPH_SPACING);
 
         ui.horizontal(|ui| {
-            if components::monospace_button(ui, "Decrypt File") {
+            if components::monospace_button(ui, "Decrypt file") {
                 match validate_inputs(state) {
                     Ok(()) => {
                         transition = Transition::Push(View::FilePicker(

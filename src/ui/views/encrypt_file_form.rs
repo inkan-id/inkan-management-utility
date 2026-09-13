@@ -1,4 +1,4 @@
-//! Second of two screens in the Encrypt File flow: enter passwords
+//! Second of two screens in the Encrypt file flow: enter passwords
 //! and Argon2 t_cost. The input file path was set on the picker
 //! screen and is passed in via `State::new`. On submit, the in-app
 //! folder picker is pushed; when the user selects a directory and
@@ -66,7 +66,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Encrypt File");
+        components::header(ui, "Encrypt file");
         components::paragraph(ui, "Enter the encryption parameters for:");
         ui.indent("encrypt_form_loaded", |ui| {
             components::filename_label(ui, &state.input_path);
@@ -105,7 +105,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         ui.add_space(theme::PARAGRAPH_SPACING);
 
         ui.horizontal(|ui| {
-            if components::monospace_button(ui, "Encrypt File") {
+            if components::monospace_button(ui, "Encrypt file") {
                 match validate_inputs(state) {
                     Ok(()) => {
                         transition = Transition::Push(View::FilePicker(

@@ -397,6 +397,7 @@ async fn finish_sponsor_bundle_from_calldata(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn build_delegation_sponsor_bundle(
     cfg: &NetworkConfig,
     abi: &Abi,
@@ -404,6 +405,8 @@ async fn build_delegation_sponsor_bundle(
     delegatee_priv: &str,
     delegatee_pub: &str,
     requires_delegatee_sig: bool,
+    delegation_start: u64,
+    delegation_end: u64,
     deadline_unix: u64,
     include_clear_auth: bool,
     pending_account_nonce: u64,
@@ -423,8 +426,6 @@ async fn build_delegation_sponsor_bundle(
     }
 
     let delegator_pubkey = normalize_0x_lower(&uncompressed_pubkey_0x04(&wallet));
-    let delegation_start = 0u64;
-    let delegation_end = 0u64;
     let uuid16 = match parity_env("INKAN_SPONSOR_PARITY_APPLICATION_NONCE_HEX") {
         Ok(h) => bytes16_or_random(Some(h.trim()))?,
         Err(_) => bytes16_or_random(None)?,
@@ -483,12 +484,15 @@ async fn build_delegation_sponsor_bundle(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn build_revocation_sponsor_bundle(
     cfg: &NetworkConfig,
     abi: &Abi,
     revoker_priv: &str,
     revokee_priv: &str,
     revokee_pub: &str,
+    revocation_start: u64,
+    revocation_end: u64,
     deadline_unix: u64,
     include_clear_auth: bool,
     pending_account_nonce: u64,
@@ -538,8 +542,6 @@ async fn build_revocation_sponsor_bundle(
     };
 
     let revoker_pubkey = normalize_0x_lower(&uncompressed_pubkey_0x04(&wallet));
-    let start = 0u64;
-    let end = 0u64;
     let uuid16 = match parity_env("INKAN_SPONSOR_PARITY_APPLICATION_NONCE_HEX") {
         Ok(h) => bytes16_or_random(Some(h.trim()))?,
         Err(_) => bytes16_or_random(None)?,
@@ -548,8 +550,8 @@ async fn build_revocation_sponsor_bundle(
     let payload = vec![
         t_bytes(&revoker_pubkey)?,
         t_bytes(&revokee_pubkey_0x04)?,
-        t_uint(start),
-        t_uint(end),
+        t_uint(revocation_start),
+        t_uint(revocation_end),
         uuid16.clone(),
         t_address(cfg.inkan_address),
     ];
@@ -568,8 +570,8 @@ async fn build_revocation_sponsor_bundle(
     let tuple = ethers_core::abi::Token::Tuple(vec![
         t_bytes(&revoker_pubkey)?,
         t_bytes(&revokee_pubkey_0x04)?,
-        t_uint(start),
-        t_uint(end),
+        t_uint(revocation_start),
+        t_uint(revocation_end),
         uuid16.clone(),
         t_address(cfg.inkan_address),
         ethers_core::abi::Token::FixedBytes(u256_to_be32(r_revoker)),
@@ -673,6 +675,7 @@ async fn build_permanent_invalidation_sponsor_bundle(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn build_key_pair_replacement_sponsor_bundle(
     cfg: &NetworkConfig,
     abi: &Abi,
@@ -681,6 +684,10 @@ async fn build_key_pair_replacement_sponsor_bundle(
     revokee_pub: &str,
     new_delegatee_priv: &str,
     requires_delegatee_sig_for_future_revocation: bool,
+    revocation_start: u64,
+    revocation_end: u64,
+    delegation_start: u64,
+    delegation_end: u64,
     deadline_unix: u64,
     include_clear_auth: bool,
     pending_account_nonce: u64,
@@ -734,10 +741,6 @@ async fn build_key_pair_replacement_sponsor_bundle(
         (true, true) => anyhow::bail!("Provide revokee private key and/or revokee public key"),
     };
 
-    let delegation_start = 0u64;
-    let delegation_end = 0u64;
-    let revocation_start = 0u64;
-    let revocation_end = 0u64;
     let delegation_nonce = bytes16_or_random(None)?;
     let revocation_nonce = bytes16_or_random(None)?;
 
@@ -889,6 +892,8 @@ pub async fn build_delegation_instruction_doc(
     delegator_priv: &str,
     delegatee_priv: &str,
     require_delegatee_sig_revocation: bool,
+    delegation_start: u64,
+    delegation_end: u64,
     pending_account_nonce: u64,
     delegate_intent_nonce: u64,
 ) -> Result<Value> {
@@ -905,6 +910,8 @@ pub async fn build_delegation_instruction_doc(
         delegatee_priv,
         &delegatee_pub,
         require_delegatee_sig_revocation,
+        delegation_start,
+        delegation_end,
         deadline,
         true,
         pending_account_nonce,
@@ -920,11 +927,14 @@ pub async fn build_delegation_instruction_doc(
 }
 
 /// Build delegation instruction JSON (7702 sponsor bundle) and write it with README under `out_dir`.
+#[allow(clippy::too_many_arguments)]
 pub async fn write_delegation_instruction_artifacts(
     out_dir: &Path,
     delegator_priv: &str,
     delegatee_priv: &str,
     require_delegatee_sig_revocation: bool,
+    delegation_start: u64,
+    delegation_end: u64,
     pending_account_nonce: u64,
     delegate_intent_nonce: u64,
 ) -> Result<PathBuf> {
@@ -934,6 +944,8 @@ pub async fn write_delegation_instruction_artifacts(
         delegator_priv,
         delegatee_priv,
         require_delegatee_sig_revocation,
+        delegation_start,
+        delegation_end,
         pending_account_nonce,
         delegate_intent_nonce,
     )
@@ -965,6 +977,8 @@ pub async fn build_revocation_instruction_doc(
     revoker_priv: &str,
     revokee_priv: &str,
     revokee_pub: &str,
+    revocation_start: u64,
+    revocation_end: u64,
     pending_account_nonce: u64,
     delegate_intent_nonce: u64,
 ) -> Result<Value> {
@@ -978,6 +992,8 @@ pub async fn build_revocation_instruction_doc(
         revoker_priv,
         revokee_priv,
         revokee_pub,
+        revocation_start,
+        revocation_end,
         deadline,
         true,
         pending_account_nonce,
@@ -993,11 +1009,14 @@ pub async fn build_revocation_instruction_doc(
 }
 
 /// Build revocation instruction JSON and write it with README under `out_dir`.
+#[allow(clippy::too_many_arguments)]
 pub async fn write_revocation_instruction_artifacts(
     out_dir: &Path,
     revoker_priv: &str,
     revokee_priv: &str,
     revokee_pub: &str,
+    revocation_start: u64,
+    revocation_end: u64,
     pending_account_nonce: u64,
     delegate_intent_nonce: u64,
 ) -> Result<PathBuf> {
@@ -1007,6 +1026,8 @@ pub async fn write_revocation_instruction_artifacts(
         revoker_priv,
         revokee_priv,
         revokee_pub,
+        revocation_start,
+        revocation_end,
         pending_account_nonce,
         delegate_intent_nonce,
     )
@@ -1044,6 +1065,10 @@ pub async fn build_redelegation_instruction_doc(
     revokee_pub: &str,
     new_delegatee_priv: &str,
     require_delegatee_sig_revocation: bool,
+    revocation_start: u64,
+    revocation_end: u64,
+    delegation_start: u64,
+    delegation_end: u64,
     pending_account_nonce: u64,
     delegate_intent_nonce: u64,
 ) -> Result<Value> {
@@ -1059,6 +1084,10 @@ pub async fn build_redelegation_instruction_doc(
         revokee_pub,
         new_delegatee_priv,
         require_delegatee_sig_revocation,
+        revocation_start,
+        revocation_end,
+        delegation_start,
+        delegation_end,
         deadline,
         true,
         pending_account_nonce,
@@ -1082,6 +1111,10 @@ pub async fn write_redelegation_instruction_artifacts(
     revokee_pub: &str,
     new_delegatee_priv: &str,
     require_delegatee_sig_revocation: bool,
+    revocation_start: u64,
+    revocation_end: u64,
+    delegation_start: u64,
+    delegation_end: u64,
     pending_account_nonce: u64,
     delegate_intent_nonce: u64,
 ) -> Result<PathBuf> {
@@ -1093,6 +1126,10 @@ pub async fn write_redelegation_instruction_artifacts(
         revokee_pub,
         new_delegatee_priv,
         require_delegatee_sig_revocation,
+        revocation_start,
+        revocation_end,
+        delegation_start,
+        delegation_end,
         pending_account_nonce,
         delegate_intent_nonce,
     )
@@ -1142,6 +1179,8 @@ pub async fn build_key_pair_replacement_instruction_doc(
     let network = cfg.network_name.clone();
     let abi = load_abi()?;
     let (deadline, _, _) = sponsor_deadline_and_nonces()?;
+    // Quick KPR keeps the contract's zero sentinels for all four
+    // temporal fields; only Build Re-delegation threads custom values.
     let step = build_key_pair_replacement_sponsor_bundle(
         &cfg,
         &abi,
@@ -1150,6 +1189,10 @@ pub async fn build_key_pair_replacement_instruction_doc(
         revokee_pub,
         new_delegatee_priv,
         false,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
         deadline,
         true,
         pending_account_nonce,
@@ -1374,6 +1417,8 @@ async fn build_identity_creation_envelope(
             input_paths.push(path);
         }
 
+        // Identity-creation chain legs keep the contract's zero
+        // sentinels for the avowal window (golden fixture pins this).
         match build_delegation_sponsor_bundle(
             &cfg,
             &abi,
@@ -1381,6 +1426,8 @@ async fn build_identity_creation_envelope(
             &delegatee.privateKeyHex,
             &delegatee.publicKeyUncompressed0x04,
             false,
+            0u64,
+            0u64,
             deadline,
             true,
             pending_account_nonce,

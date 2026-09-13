@@ -1,10 +1,13 @@
-//! Build Revocation form.
+//! Build revocation form.
 //!
 //! Inputs:
 //!   - Revoker key file (zip-aware picker; password modal pops if
 //!     encrypted). Must contain a private key.
 //!   - Revokee key file (same picker). May contain a private key, a
 //!     public key, or both. At least one is required.
+//!   - "Custom disavowal period" checkbox; when checked, reveals the
+//!     "Disavowal start time" and "Disavowal end time" fields (unix
+//!     seconds; empty means 0, the contract's sentinel).
 //!   - Revoker's pending account nonce (text).
 //!   - Revoker's intent nonce (text).
 //!
@@ -47,6 +50,9 @@ pub struct State {
     pub revokee_loaded: Option<RevokeeLoaded>,
     pub revokee_load_error: Option<String>,
 
+    pub custom_disavowal_period: bool,
+    pub disavowal_start_time: String,
+    pub disavowal_end_time: String,
     pub pending_account_nonce: String,
     pub delegate_intent_nonce: String,
 
@@ -130,7 +136,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Build Revocation");
+        components::header(ui, "Build revocation");
         components::paragraph(
             ui,
             "Build an Inkan revocation instruction envelope. The revoker \
@@ -223,6 +229,24 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
             }
             ui.add_space(theme::PARAGRAPH_SPACING);
 
+            ui.checkbox(&mut state.custom_disavowal_period, "Custom disavowal period");
+            ui.add_space(theme::PARAGRAPH_SPACING);
+            if state.custom_disavowal_period {
+                components::form_row(ui, "Disavowal start time", |ui| {
+                    ui.add(
+                        components::dark_text_input(&mut state.disavowal_start_time)
+                            .desired_width(160.0),
+                    );
+                });
+                components::form_row(ui, "Disavowal end time", |ui| {
+                    ui.add(
+                        components::dark_text_input(&mut state.disavowal_end_time)
+                            .desired_width(160.0),
+                    );
+                });
+                ui.add_space(theme::PARAGRAPH_SPACING);
+            }
+
             let nonce_label = state
                 .revoker_loaded
                 .as_ref()
@@ -287,12 +311,15 @@ fn validate_and_build(state: &State) -> Result<BuildOpConfig, String> {
     let intent_nonce: u64 = state.delegate_intent_nonce.trim().parse().map_err(|_| {
         "Revoker's next Inkan intent number must be a non-negative integer.".to_string()
     })?;
+    let (disavowal_start, disavowal_end) = disavowal_period_values(state)?;
 
     let revokee_priv = revokee.privkey_hex.clone().unwrap_or_default();
     let doc = pollster::block_on(build_revocation_instruction_doc(
         &revoker.privkey_hex,
         &revokee_priv,
         &revokee.pubkey_uncompressed,
+        disavowal_start,
+        disavowal_end,
         pending_nonce,
         intent_nonce,
     ))
@@ -316,6 +343,28 @@ fn validate_and_build(state: &State) -> Result<BuildOpConfig, String> {
         unpaid_folder_basename: "Inkan_Build_Revocation_Unpaid".to_string(),
         paid_folder_basename: "Inkan_Build_Revocation_Self_Paid".to_string(),
     })
+}
+
+/// Resolve the custom-disavowal-period inputs to the two u64 values
+/// the core builder takes. Checkbox unchecked and empty fields both
+/// mean 0, the contract's sentinel — identical transaction either way.
+fn disavowal_period_values(state: &State) -> Result<(u64, u64), String> {
+    if !state.custom_disavowal_period {
+        return Ok((0, 0));
+    }
+    let start = parse_period_field(&state.disavowal_start_time, "Disavowal start time")?;
+    let end = parse_period_field(&state.disavowal_end_time, "Disavowal end time")?;
+    Ok((start, end))
+}
+
+fn parse_period_field(value: &str, label: &str) -> Result<u64, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(0);
+    }
+    trimmed
+        .parse::<u64>()
+        .map_err(|_| format!("{label} must be a non-negative integer."))
 }
 
 fn try_load(state: &mut State, target: PromptTarget) {
@@ -495,5 +544,95 @@ fn draw_password_modal(state: &mut State, ctx: &egui::Context) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchecked_checkbox_yields_zeros_even_with_junk_buffers() {
+        assert_eq!(disavowal_period_values(&State::default()), Ok((0, 0)));
+        let state = State {
+            disavowal_start_time: "not a number".into(),
+            disavowal_end_time: "999".into(),
+            ..State::default()
+        };
+        assert_eq!(disavowal_period_values(&state), Ok((0, 0)));
+    }
+
+    #[test]
+    fn checked_empty_fields_mean_zero() {
+        let state = State {
+            custom_disavowal_period: true,
+            ..State::default()
+        };
+        assert_eq!(disavowal_period_values(&state), Ok((0, 0)));
+        let state = State {
+            custom_disavowal_period: true,
+            disavowal_start_time: "   ".into(),
+            disavowal_end_time: "\t".into(),
+            ..State::default()
+        };
+        assert_eq!(disavowal_period_values(&state), Ok((0, 0)));
+    }
+
+    #[test]
+    fn explicit_zero_equals_empty() {
+        let state = State {
+            custom_disavowal_period: true,
+            disavowal_start_time: "0".into(),
+            disavowal_end_time: "0".into(),
+            ..State::default()
+        };
+        assert_eq!(disavowal_period_values(&state), Ok((0, 0)));
+    }
+
+    #[test]
+    fn values_are_trimmed_and_parsed() {
+        let state = State {
+            custom_disavowal_period: true,
+            disavowal_start_time: " 1700000003 ".into(),
+            disavowal_end_time: "1800000004".into(),
+            ..State::default()
+        };
+        assert_eq!(
+            disavowal_period_values(&state),
+            Ok((1_700_000_003, 1_800_000_004))
+        );
+    }
+
+    #[test]
+    fn non_numeric_input_yields_exact_label_error() {
+        let state = State {
+            custom_disavowal_period: true,
+            disavowal_start_time: "soon".into(),
+            ..State::default()
+        };
+        assert_eq!(
+            disavowal_period_values(&state),
+            Err("Disavowal start time must be a non-negative integer.".to_string())
+        );
+
+        let state = State {
+            custom_disavowal_period: true,
+            disavowal_end_time: "-5".into(),
+            ..State::default()
+        };
+        assert_eq!(
+            disavowal_period_values(&state),
+            Err("Disavowal end time must be a non-negative integer.".to_string())
+        );
+
+        let state = State {
+            custom_disavowal_period: true,
+            disavowal_start_time: "99999999999999999999999999".into(),
+            ..State::default()
+        };
+        assert_eq!(
+            disavowal_period_values(&state),
+            Err("Disavowal start time must be a non-negative integer.".to_string())
+        );
     }
 }

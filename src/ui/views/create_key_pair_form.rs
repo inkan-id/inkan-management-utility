@@ -1,4 +1,4 @@
-//! Create Key Pair flow — single-screen form (Toolbox > Create Key Pair).
+//! Create key pair flow — single-screen form (Toolbox > Create key pair).
 //!
 //! Fields:
 //!   - Key pair name (used in the output filename)
@@ -82,7 +82,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Create Key Pair");
+        components::header(ui, "Create key pair");
         components::paragraph(
             ui,
             "Generate a fresh secp256k1 key pair and save the private key. \
@@ -131,7 +131,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         ui.add_space(theme::PARAGRAPH_SPACING);
 
         ui.horizontal(|ui| {
-            if components::monospace_button(ui, "Create Key Pair") {
+            if components::monospace_button(ui, "Create key pair") {
                 match validate_inputs(state) {
                     Ok(()) => {
                         transition = Transition::Push(View::FilePicker(
@@ -166,7 +166,7 @@ pub struct CreateKeyPairOutcome {
     pub plaintext_path: Option<PathBuf>,
 }
 
-/// Validate every form input. Run on the "Create Key Pair" click,
+/// Validate every form input. Run on the "Create key pair" click,
 /// before pushing the file picker, so we don't waste the user's
 /// time picking a folder for a form that will then reject their
 /// input. Password / Argon2 fields are only checked on the encrypted

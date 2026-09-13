@@ -59,7 +59,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::paragraph(
             ui,
             "Hand the JSON file to your sponsor for on-chain submission, or \
-             use Pay for On-Chain Deployment from Advanced Options to pay it yourself.",
+             use Pay for on-chain deployment from Advanced options to pay it yourself.",
         );
 
         let request_focus =

@@ -1,10 +1,13 @@
-//! Build Delegation form.
+//! Build delegation form.
 //!
 //! Inputs:
 //!   - Delegator key file (zip-aware picker; password modal pops if
 //!     the file is encrypted).
 //!   - Delegatee key file (same).
 //!   - "Require delegatee signature for revocation" checkbox.
+//!   - "Custom avowal period" checkbox; when checked, reveals the
+//!     "Avowal start time" and "Avowal end time" fields (unix
+//!     seconds; empty means 0, the contract's sentinel).
 //!   - Delegator's pending account nonce (text).
 //!   - Delegator's intent nonce (text).
 //!
@@ -45,6 +48,9 @@ pub struct State {
     pub delegatee_load_error: Option<String>,
 
     pub require_delegatee_sig_revocation: bool,
+    pub custom_avowal_period: bool,
+    pub avowal_start_time: String,
+    pub avowal_end_time: String,
     pub pending_account_nonce: String,
     pub delegate_intent_nonce: String,
 
@@ -121,7 +127,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Build Delegation");
+        components::header(ui, "Build delegation");
         components::paragraph(
             ui,
             "Build an Inkan delegation instruction envelope. The delegator \
@@ -198,6 +204,24 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
                 "Require delegatee signature for revocation",
             );
             ui.add_space(theme::PARAGRAPH_SPACING);
+
+            ui.checkbox(&mut state.custom_avowal_period, "Custom avowal period");
+            ui.add_space(theme::PARAGRAPH_SPACING);
+            if state.custom_avowal_period {
+                components::form_row(ui, "Avowal start time", |ui| {
+                    ui.add(
+                        components::dark_text_input(&mut state.avowal_start_time)
+                            .desired_width(160.0),
+                    );
+                });
+                components::form_row(ui, "Avowal end time", |ui| {
+                    ui.add(
+                        components::dark_text_input(&mut state.avowal_end_time)
+                            .desired_width(160.0),
+                    );
+                });
+                ui.add_space(theme::PARAGRAPH_SPACING);
+            }
 
             let nonce_label = state
                 .delegator_loaded
@@ -277,11 +301,14 @@ fn validate_and_build(state: &State) -> Result<BuildOpConfig, String> {
         .map_err(|_| {
             "Delegator's next Inkan intent number must be a non-negative integer.".to_string()
         })?;
+    let (avowal_start, avowal_end) = avowal_period_values(state)?;
 
     let doc = pollster::block_on(build_delegation_instruction_doc(
         &delegator.privkey_hex,
         &delegatee.privkey_hex,
         state.require_delegatee_sig_revocation,
+        avowal_start,
+        avowal_end,
         pending_nonce,
         intent_nonce,
     ))
@@ -308,6 +335,28 @@ fn validate_and_build(state: &State) -> Result<BuildOpConfig, String> {
         unpaid_folder_basename: "Inkan_Build_Delegation_Unpaid".to_string(),
         paid_folder_basename: "Inkan_Build_Delegation_Self_Paid".to_string(),
     })
+}
+
+/// Resolve the custom-avowal-period inputs to the two u64 values the
+/// core builder takes. Checkbox unchecked and empty fields both mean
+/// 0, the contract's sentinel — identical transaction either way.
+fn avowal_period_values(state: &State) -> Result<(u64, u64), String> {
+    if !state.custom_avowal_period {
+        return Ok((0, 0));
+    }
+    let start = parse_period_field(&state.avowal_start_time, "Avowal start time")?;
+    let end = parse_period_field(&state.avowal_end_time, "Avowal end time")?;
+    Ok((start, end))
+}
+
+fn parse_period_field(value: &str, label: &str) -> Result<u64, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(0);
+    }
+    trimmed
+        .parse::<u64>()
+        .map_err(|_| format!("{label} must be a non-negative integer."))
 }
 
 fn try_load(state: &mut State, target: PromptTarget) {
@@ -450,5 +499,99 @@ fn draw_password_modal(state: &mut State, ctx: &egui::Context) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchecked_checkbox_yields_zeros_even_with_junk_buffers() {
+        assert_eq!(avowal_period_values(&State::default()), Ok((0, 0)));
+        // Buffers are ignored entirely while the checkbox is off, so a
+        // checked-then-unchecked form builds the same transaction as
+        // one that was never checked.
+        let state = State {
+            avowal_start_time: "not a number".into(),
+            avowal_end_time: "999".into(),
+            ..State::default()
+        };
+        assert_eq!(avowal_period_values(&state), Ok((0, 0)));
+    }
+
+    #[test]
+    fn checked_empty_fields_mean_zero() {
+        let state = State {
+            custom_avowal_period: true,
+            ..State::default()
+        };
+        assert_eq!(avowal_period_values(&state), Ok((0, 0)));
+        let state = State {
+            custom_avowal_period: true,
+            avowal_start_time: "   ".into(),
+            avowal_end_time: "\t".into(),
+            ..State::default()
+        };
+        assert_eq!(avowal_period_values(&state), Ok((0, 0)));
+    }
+
+    #[test]
+    fn explicit_zero_equals_empty() {
+        let state = State {
+            custom_avowal_period: true,
+            avowal_start_time: "0".into(),
+            avowal_end_time: "0".into(),
+            ..State::default()
+        };
+        assert_eq!(avowal_period_values(&state), Ok((0, 0)));
+    }
+
+    #[test]
+    fn values_are_trimmed_and_parsed() {
+        let state = State {
+            custom_avowal_period: true,
+            avowal_start_time: " 1700000001 ".into(),
+            avowal_end_time: "1800000002".into(),
+            ..State::default()
+        };
+        assert_eq!(
+            avowal_period_values(&state),
+            Ok((1_700_000_001, 1_800_000_002))
+        );
+    }
+
+    #[test]
+    fn non_numeric_input_yields_exact_label_error() {
+        let state = State {
+            custom_avowal_period: true,
+            avowal_start_time: "soon".into(),
+            ..State::default()
+        };
+        assert_eq!(
+            avowal_period_values(&state),
+            Err("Avowal start time must be a non-negative integer.".to_string())
+        );
+
+        let state = State {
+            custom_avowal_period: true,
+            avowal_end_time: "-5".into(),
+            ..State::default()
+        };
+        assert_eq!(
+            avowal_period_values(&state),
+            Err("Avowal end time must be a non-negative integer.".to_string())
+        );
+
+        // u64 overflow is the same hard error, not a silent clamp.
+        let state = State {
+            custom_avowal_period: true,
+            avowal_start_time: "99999999999999999999999999".into(),
+            ..State::default()
+        };
+        assert_eq!(
+            avowal_period_values(&state),
+            Err("Avowal start time must be a non-negative integer.".to_string())
+        );
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "inkan-management-utility-gui"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 description = "Inkan Management Utility — offline desktop quick flows (Quick Identity / Quick Key Pair Replacement)"
 

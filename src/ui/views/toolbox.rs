@@ -1,4 +1,4 @@
-//! Toolbox — Create Key Pair / Encrypt File / Decrypt File. Reached
+//! Toolbox — Create key pair / Encrypt file / Decrypt file. Reached
 //! from Advanced Options.
 
 use crate::ui::components;
@@ -19,21 +19,21 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
     components::dark_form_scroll(ctx, ui, |ui| {
         components::header(ui, "Toolbox");
 
-        if components::monospace_button_focus(ui, "Create Key Pair", request_focus) {
+        if components::monospace_button_focus(ui, "Create key pair", request_focus) {
             transition = Transition::Push(View::CreateKeyPairForm(
                 create_key_pair_form::State::default(),
             ));
         }
         ui.add_space(12.0);
 
-        if components::monospace_button(ui, "Encrypt File") {
+        if components::monospace_button(ui, "Encrypt file") {
             transition = Transition::Push(View::EncryptFilePicker(
                 encrypt_file_picker::State::default(),
             ));
         }
         ui.add_space(12.0);
 
-        if components::monospace_button(ui, "Decrypt File") {
+        if components::monospace_button(ui, "Decrypt file") {
             transition = Transition::Push(View::DecryptFilePicker(
                 decrypt_file_picker::State::default(),
             ));

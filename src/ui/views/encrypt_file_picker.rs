@@ -1,4 +1,4 @@
-//! First of two screens in the Encrypt File flow: pick the input
+//! First of two screens in the Encrypt file flow: pick the input
 //! file. Once the user has loaded a file (typed a valid path or
 //! used Browse), the screen shows "Loaded from: <filename>" and a
 //! Continue button that pushes the params screen with the path.
@@ -40,7 +40,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Encrypt File");
+        components::header(ui, "Encrypt file");
         components::paragraph(ui, "Choose the file you want to encrypt.");
 
         if let Some(err) = &state.error {

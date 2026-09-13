@@ -20,35 +20,35 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
     components::dark_form_scroll(ctx, ui, |ui| {
         components::header(ui, "Build custom transactions");
 
-        if components::monospace_button_focus(ui, "Build Inkan Identity", request_focus) {
+        if components::monospace_button_focus(ui, "Build Inkan identity", request_focus) {
             transition = Transition::Push(View::BuildIdentityForm(
                 build_identity_form::State::default(),
             ));
         }
         ui.add_space(12.0);
 
-        if components::monospace_button(ui, "Build Delegation") {
+        if components::monospace_button(ui, "Build delegation") {
             transition = Transition::Push(View::BuildDelegationForm(
                 build_delegation_form::State::default(),
             ));
         }
         ui.add_space(12.0);
 
-        if components::monospace_button(ui, "Build Revocation") {
+        if components::monospace_button(ui, "Build revocation") {
             transition = Transition::Push(View::BuildRevocationForm(
                 build_revocation_form::State::default(),
             ));
         }
         ui.add_space(12.0);
 
-        if components::monospace_button(ui, "Build Re-delegation") {
+        if components::monospace_button(ui, "Build re-delegation") {
             transition = Transition::Push(View::BuildRedelegationForm(
                 build_redelegation_form::State::default(),
             ));
         }
         ui.add_space(12.0);
 
-        if components::monospace_button(ui, "Build Permanent Invalidation") {
+        if components::monospace_button(ui, "Build permanent invalidation") {
             transition = Transition::Push(View::BuildPiForm(build_pi_form::State::default()));
         }
         ui.add_space(12.0);

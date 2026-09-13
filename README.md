@@ -1,9 +1,16 @@
 # Inkan Management Utility
 
-Version: v0.1.5
+Version: v0.1.6
 
 Offline desktop utility for creating, modifying, and managing Inkan
 identities.
+
+## What's new in v0.1.6
+
+The Build Delegation, Build Revocation, and Build Re-delegation flows
+can now set custom avowal and disavowal periods (start and end
+timestamps) on the declarations they produce, instead of always using
+the default open-ended periods.
 
 ## Build
 

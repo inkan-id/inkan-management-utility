@@ -1,4 +1,4 @@
-//! First of two screens in the Decrypt File flow: pick the input
+//! First of two screens in the Decrypt file flow: pick the input
 //! file. Once a file is loaded, Continue advances to the params
 //! screen.
 
@@ -34,7 +34,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Decrypt File");
+        components::header(ui, "Decrypt file");
         components::paragraph(ui, "Choose the file you want to decrypt.");
 
         if let Some(err) = &state.error {

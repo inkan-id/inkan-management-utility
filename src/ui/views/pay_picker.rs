@@ -40,7 +40,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Pay for On-Chain Deployment");
+        components::header(ui, "Pay for on-chain deployment");
         components::paragraph(
             ui,
             "Pay the Ethereum gas fees for an unpaid Inkan instruction envelope. \

@@ -30,4 +30,4 @@ At a glance:
   - HOT signer key can be on an internet-connected computer for normal signing, but protect it carefully.
 
 Decrypt:
-  - Use "Decrypt File" in this utility when you need to open encrypted key files from the ZIP.
+  - Use "Decrypt file" in this utility when you need to open encrypted key files from the ZIP.

@@ -1,4 +1,4 @@
-//! Build Permanent Invalidation form.
+//! Build permanent invalidation form.
 //!
 //! Inputs:
 //!   - Private key file to invalidate (zip-aware picker; password
@@ -91,7 +91,7 @@ pub fn draw(state: &mut State, ctx: &egui::Context, ui: &mut egui::Ui) -> Transi
         components::should_request_initial_focus(&mut state.last_drawn_frame, ctx);
 
     components::dark_form_scroll(ctx, ui, |ui| {
-        components::header(ui, "Build Permanent Invalidation");
+        components::header(ui, "Build permanent invalidation");
         components::paragraph(
             ui,
             "Build an Inkan permanent-invalidation instruction envelope. The \
